@@ -1,0 +1,14 @@
+{
+  "name": "fleet-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch index.ts",
+    "start": "node index.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}

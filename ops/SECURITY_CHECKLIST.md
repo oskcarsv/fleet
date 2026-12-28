@@ -1,0 +1,135 @@
+# Fleet Security Checklist
+
+## Trust Model (Read First)
+
+Fleet has **no login screen or user authentication by design**. Trust is enforced solely at the Tailscale network boundary.
+
+**Be plain about what this means:** any device on your tailnet that can reach the Fleet port gets an interactive shell, file browser access (within `FLEET_FILES_ROOT`), VNC screen proxy access, shared clipboard access, and power actions running as the macOS user hosting Fleet. Restrict tailnet access tightly with Tailscale ACLs and never expose Fleet to the public internet.
+
+---
+
+## Security Controls
+
+### 1. Strict Interface Binding
+- Fleet binds **only** to `127.0.0.1` and/or auto-detected Tailscale interface IPs (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) on `FLEET_PORT` (default `4848`).
+- `FLEET_HOST` accepts an optional comma-separated override list of bind addresses; every address is validated by `isAllowedBindAddress()` and non-Tailscale/non-loopback addresses (including `0.0.0.0`, `::`, LAN IPs, and hostnames) are rejected at startup.
+
+### 2. Client IP Guard
+- Every HTTP request and WebSocket upgrade checks the peer socket address with `isAllowedClientIp()`.
+- Only loopback (`127.0.0.0/8`, `::1`) and Tailscale CGNAT/ULA ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) are permitted.
+
+### 3. Origin & Host Header Checks
+- The server validates the `Host` header against known local/Tailscale hosts (rejecting unknown `Host` values to defend against DNS rebinding).
+- Cross-origin WebSocket upgrades and state-mutating HTTP requests (`POST`, etc.) with a missing or mismatched `Origin` header are rejected.
+
+### 4. File Browser Jail (`FLEET_FILES_ROOT`)
+- All file paths are resolved through `resolveJailedPath()` (rejecting NUL bytes, path traversal, sibling-prefix tricks, and symlink escapes) and upload filenames are validated by `sanitizeFilename()`.
+- **Default root is `$HOME`**, which includes dotfiles such as `~/.ssh`, `~/.zshrc`, and `~/.aws`.
+- To narrow file access to a dedicated folder (for example `~/Documents` or `~/Shared`), set `FLEET_FILES_ROOT`:
+  ```bash
+  FLEET_FILES_ROOT="$HOME/Shared" ops/install-launchd.sh install
+  ```
+
+### 5. Shared Clipboard & macOS Pasteboard Sync
+- The in-memory shared clipboard is synced over WebSockets only between connected tailnet devices.
+- Two-way mirroring to the Mac mini's native `pbcopy`/`pbpaste` pasteboard is **off by default** and must be toggled on explicitly. It then applies to every device until it is switched off or Fleet restarts.
+- While it is on, anything copied on the Mac is shared. Items that password managers mark as concealed are skipped, but do not rely on every app marking them.
+
+### 6. Confirmed Power Actions
+- `POST /api/power` (`lock`, `sleep`, `restart`, `wake`) requires an explicit confirmation payload (`"confirm": true`) after a UI confirmation dialog.
+- Optional MacBook Air settings use environment variables only (never hardcoded): `FLEET_AIR_SSH_USER` and `FLEET_AIR_MAC`.
+
+### 7. Tailnet-Only HTTPS (No Funnel)
+- Use `ops/tailscale-serve.sh` to proxy HTTPS on port `8443` (override via `FLEET_HTTPS_PORT`) to `http://127.0.0.1:4848`.
+- Port `443` is left untouched for any other service already served on the Mac mini. The helper inspects `tailscale serve status --json` and refuses to overwrite or disable a port owned by another target.
+- **Never enable Tailscale Funnel** for Fleet — Funnel exposes local services to the public internet, which would expose an unauthenticated shell on this machine.
+
+### 8. Tailscale ACL Suggestion
+Restrict port `4848` and `8443` on the Mac mini so only your 4 Apple devices can connect. In the Tailscale admin console Access Controls (HuJSON):
+```json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": [
+        "tag:fleet-device"
+      ],
+      "dst": [
+        "tag:fleet-host:4848",
+        "tag:fleet-host:8443"
+      ]
+    }
+  ]
+}
+```
+Replace tags with your own Tailscale device tags or explicit user/device grants, and ensure no guests or shared nodes are in `src`.
+
+### 9. SSH Keys for the MacBook Air
+- Enable **Remote Login** on the MacBook Air (*System Settings → General → Sharing → Remote Login*), restricted to your macOS user account.
+- Create an Ed25519 key on the Mac mini, unless it has one, and authorize it on the MacBook Air. Fleet uses the default SSH identity (or the one set in `~/.ssh/config`):
+  ```bash
+  ssh-keygen -t ed25519
+  ssh-copy-id <macbook-air-tailscale-host>
+  ```
+- Verify non-interactive SSH works (`ssh -o BatchMode=yes <macbook-air-tailscale-host> uptime`). Set `FLEET_AIR_SSH_USER` if the MacBook Air username differs from the Mac mini.
+
+### 10. macOS Screen Sharing (VNC) Setup
+- On both Macs, enable **Screen Sharing** (*System Settings → General → Sharing → Screen Sharing*) and restrict access to your user account.
+- Screen Sharing itself also listens on the local network, protected by the macOS password. Fleet proxies WebSocket `/ws/vnc` to TCP port `5900` over localhost (Mac mini) or Tailscale IP (MacBook Air).
+- Never store VNC passwords in Fleet source files, plists, or environment variables.
+
+---
+
+## Verification Commands
+
+Run these on the Mac mini after starting Fleet to verify each control:
+
+1. **Confirm binding is loopback/Tailscale only (never `*` or `0.0.0.0`):**
+   ```bash
+   lsof -nP -iTCP:4848 -sTCP:LISTEN
+   ```
+   Every `NAME` column entry must show `127.0.0.1:4848` or `100.x.y.z:4848` (or `[fd7a:115c:a1e0::...]:4848`), never `*:4848`.
+
+2. **Confirm valid local health check succeeds:**
+   ```bash
+   curl -i http://127.0.0.1:4848/api/health
+   ```
+   Expect `HTTP/1.1 200 OK`.
+
+3. **Confirm unknown `Host` header is rejected:**
+   ```bash
+   curl -i -H 'Host: evil.example.com' http://127.0.0.1:4848/api/health
+   ```
+   Expect `403`.
+
+4. **Confirm cross-origin mutation is rejected:**
+   ```bash
+   curl -i -X POST \
+     -H 'Origin: https://evil.example.com' \
+     -H 'Content-Type: application/json' \
+     -d '{"deviceId":"mac-mini","action":"lock","confirm":false}' \
+     http://127.0.0.1:4848/api/power
+   ```
+   Expect `403`.
+
+5. **Confirm unconfirmed power action is rejected:**
+   ```bash
+   curl -i -X POST \
+     -H 'Origin: http://127.0.0.1:4848' \
+     -H 'Content-Type: application/json' \
+     -d '{"deviceId":"mac-mini","action":"lock","confirm":false}' \
+     http://127.0.0.1:4848/api/power
+   ```
+   Expect `400`.
+
+6. **Confirm path traversal is rejected without leaking existence:**
+   ```bash
+   curl -i 'http://127.0.0.1:4848/api/files?device=mac-mini&path=/etc/passwd'
+   ```
+   Expect `403`.
+
+7. **Confirm Tailscale Serve exposes only the Fleet port on the tailnet (no public internet access, port 443 untouched):**
+   ```bash
+   tailscale serve status
+   ```
+   Verify `https://<host>:8443` proxies to `http://127.0.0.1:4848` and says `(tailnet only)`, not public/internet.

@@ -1,0 +1,1 @@
+{"name":"Fleet","short_name":"Fleet","start_url":"/","display":"standalone","theme_color":"#f5f5f7","background_color":"#f5f5f7","icons":[{"src":"/fleet-192.png","sizes":"192x192","type":"image/png"},{"src":"/fleet-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}

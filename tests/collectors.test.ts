@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import {
+  assess,
+  groupAgents,
+  identifyAgent,
+  parseDuration,
+  parseProcesses,
+  redactCommand,
+} from "../server/agents.ts";
+import { shellQuote } from "../server/exec.ts";
+import { parseRange, parseRemoteEntries } from "../server/files.ts";
+import { parsePing } from "../server/network.ts";
+import { magicPacket } from "../server/power.ts";
+import { parseBattery, parseDisk, parseMemoryUsed } from "../server/telemetry.ts";
+import { parseTmuxSessions } from "../server/terminal.ts";
+
+describe("agents", () => {
+  test("recognises agents by program, not by mention", () => {
+    assert.equal(identifyAgent("claude --verbose")?.provider, "claude");
+    assert.equal(identifyAgent("/opt/bin/codex app-server")?.provider, "codex");
+    assert.equal(identifyAgent("/opt/bin/agy acp")?.provider, "antigravity");
+    assert.equal(identifyAgent("node /x/@anthropic-ai/claude-code/cli.js")?.provider, "claude");
+    assert.equal(identifyAgent("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")?.provider, "t3");
+    assert.equal(identifyAgent("/bin/zsh -c echo claude"), null);
+    assert.equal(identifyAgent("vim codex.md"), null);
+  });
+
+  test("folds helpers into their agent but keeps nested agents apart", () => {
+    const rows = parseProcesses(
+      [
+        "1 0 Ss 0.0 10 10-00:00:00 0:01.00 /sbin/launchd",
+        "10 1 S 1.0 100 01:00:00 0:10.00 /opt/t3",
+        "11 10 S 1.0 100 01:00:00 0:10.00 /opt/t3 helper",
+        "20 11 S 2.0 200 10:00 0:05.00 claude",
+        "21 20 S 0.0 50 00:30 0:00.10 /bin/zsh -c npm test",
+      ].join("\n"),
+    );
+    const groups = groupAgents(rows).map((g) => [g.root.pid, g.tree.map((r) => r.pid)]);
+    assert.deepEqual(groups, [[10, [10, 11]], [20, [20, 21]]]);
+  });
+
+  test("tells active, idle and stalled apart", () => {
+    const sample = (cpu: string, tool: boolean) =>
+      groupAgents(
+        parseProcesses(
+          `20 1 S 0.0 200 01:00:00 ${cpu} claude` +
+            (tool ? "\n21 20 S 0.0 50 30:00 0:00.10 /bin/zsh -c sleep 9999" : ""),
+        ),
+      )[0]!;
+    const minute = 60_000;
+    for (const [tool, expected] of [[true, "stalled"], [false, "idle"]] as const) {
+      const first = assess(sample("0:01.00", tool), undefined, 0);
+      assert.equal(first.health, "idle");
+      const busy = assess(sample("0:05.00", tool), first.next, 10_000);
+      assert.equal(busy.health, "active");
+      assert.equal(busy.cpuPercent, 40);
+      const quiet = assess(sample("0:05.00", tool), busy.next, 5 * minute);
+      assert.equal(quiet.health, "idle");
+      assert.equal(assess(sample("0:05.00", tool), quiet.next, 11 * minute).health, expected);
+    }
+  });
+
+  test("removes credentials from command lines", () => {
+    const command =
+      "x --api-key abc123 --token=def456 GITHUB_TOKEN=ghi789 -H 'Bearer jkl012' " +
+      "sk-ant-mno345678 https://me:pqr678@host --model opus";
+    const redacted = redactCommand(command);
+    assert.doesNotMatch(redacted, /abc123|def456|ghi789|jkl012|mno345|pqr678/);
+    assert.match(redacted, /--model opus/);
+  });
+
+  test("parses ps durations", () => {
+    assert.equal(parseDuration("01:05"), 65);
+    assert.equal(parseDuration("2-03:04:05"), 183845);
+    assert.equal(parseDuration("1:02.50"), 62.5);
+  });
+});
+
+describe("parsers", () => {
+  test("telemetry", () => {
+    const vm =
+      "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages wired down: 10.\n" +
+      "Pages purgeable: 5.\nAnonymous pages: 25.\nPages occupied by compressor: 3.\n";
+    assert.equal(parseMemoryUsed(vm), 33 * 16384);
+    const df =
+      "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n" +
+      "/dev/disk3s5 1000 200 700 23% 1 2 0% /System/Volumes/Data\n";
+    assert.deepEqual(parseDisk(df), { total: 1000 * 1024, used: 300 * 1024 });
+    assert.deepEqual(parseBattery("Now drawing from 'AC Power'\n"), { percent: null, charging: null });
+    assert.deepEqual(parseBattery("-InternalBattery-0 80%; discharging; 3:00"), { percent: 80, charging: false });
+    assert.deepEqual(parseBattery("-InternalBattery-0 80%; charging; 1:00"), { percent: 80, charging: true });
+  });
+
+  test("ping, tmux, ranges and remote listings", () => {
+    assert.equal(parsePing("pong from a (100.64.0.1) via DERP(x) in 1.5s\npong from a (100.64.0.1) via 10.0.0.1:1 in 12ms\n"), 12);
+    assert.equal(parsePing("ping timed out"), null);
+    assert.deepEqual(parseTmuxSessions("2 1 0 my work\n"), [
+      { name: "my work", windows: 2, attached: true, createdAt: "1970-01-01T00:00:00.000Z" },
+    ]);
+    assert.deepEqual(parseRange("bytes=-3", 10), { start: 7, end: 9 });
+    assert.equal(parseRange("bytes=5-2", 10), "invalid");
+    assert.equal(parseRange(undefined, 10), null);
+    const entries = parseRemoteEntries("@@Directory|64|1|/r/a b\n@@Regular File|5|2|/r/new\nline.txt\n");
+    assert.deepEqual(entries.map((e) => [e.name, e.isDirectory]), [["a b", true], ["new\nline.txt", false]]);
+  });
+
+  test("shell quoting and wake packets", () => {
+    assert.equal(shellQuote("it's $HOME"), `'it'\\''s $HOME'`);
+    const packet = magicPacket("aa:bb:cc:dd:ee:ff");
+    assert.equal(packet.length, 102);
+    assert.equal(packet.subarray(96).toString("hex"), "aabbccddeeff");
+  });
+});

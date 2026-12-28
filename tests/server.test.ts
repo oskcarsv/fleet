@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { request, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { WebSocket } from "ws";
+import type { FleetApp } from "../server/app.ts";
+import type { FileEntry, FileListing, FleetDevice, ServerEvent, T3State } from "../shared/types.ts";
+
+const base = await realpath(await mkdtemp(join(tmpdir(), "fleet-test-")));
+const root = join(base, "root");
+const clientDir = join(base, "client");
+await mkdir(join(root, "docs"), { recursive: true });
+await mkdir(clientDir);
+await writeFile(join(clientDir, "index.html"), "<title>Fleet</title>");
+await writeFile(join(base, "secret.txt"), "secret");
+await writeFile(join(root, "hello.txt"), "hello world");
+await writeFile(join(root, "page.html"), "<script>alert(1)</script>");
+await writeFile(join(root, "image.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+await symlink(join(base, "secret.txt"), join(root, "escape.txt"));
+
+// The configuration is read on import, so these must be set before it.
+process.env.FLEET_FILES_ROOT = root;
+process.env.SHELL = "/bin/sh";
+process.env.FLEET_T3_HOME = join(base, "no-t3");
+const { createApp } = await import("../server/app.ts");
+
+const pasteboard = { text: "copied before sync", secret: false };
+let app: FleetApp;
+let server: Server;
+let origin: string;
+let port: number;
+
+before(async () => {
+  app = createApp({
+    clientDir,
+    pasteboard: {
+      read: async () => pasteboard.text,
+      write: async (text) => void (pasteboard.text = text),
+      isPrivate: async () => pasteboard.secret,
+    },
+  });
+  await app.start();
+  server = app.createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  port = (server.address() as AddressInfo).port;
+  origin = `http://127.0.0.1:${port}`;
+});
+
+after(async () => {
+  app.stop();
+  server.close();
+  server.closeAllConnections();
+  await rm(base, { recursive: true, force: true });
+});
+
+/** fetch() cannot send forbidden headers such as Host. */
+function raw(path: string, headers: Record<string, string> = {}, method = "GET") {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers }, (res) => {
+      let body = "";
+      res.setEncoding("utf8").on("data", (chunk: string) => (body += chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on("error", reject).end();
+  });
+}
+
+const files = (path: string, extra = "") =>
+  `${origin}/api/files/content?device=mac-mini&path=${encodeURIComponent(path)}${extra}`;
+
+const upload = (name: string, body: string, extra = "") =>
+  fetch(
+    `${origin}/api/files/upload?device=mac-mini&path=${encodeURIComponent(join(root, "docs"))}` +
+      `&name=${encodeURIComponent(name)}${extra}`,
+    { method: "POST", body, headers: { Origin: origin } },
+  );
+
+async function rejected(path: string, headers: Record<string, string>): Promise<number> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
+  ws.on("error", () => {});
+  const [, res] = (await once(ws, "unexpected-response")) as [unknown, { statusCode: number }];
+  ws.terminate();
+  return res.statusCode;
+}
+
+describe("request guard", () => {
+  test("rejects unknown hosts, foreign origins and Funnel", async () => {
+    assert.equal((await raw("/api/health")).status, 200);
+    assert.equal((await raw("/api/health", { Host: `localhost:${port}` })).status, 200);
+    assert.equal((await raw("/api/health", { Host: "evil.example" })).status, 403);
+    assert.equal((await raw("/api/health", { Origin: "https://evil.example" })).status, 403);
+    assert.equal((await raw("/api/health", { Origin: "null" })).status, 403);
+    assert.equal((await raw("/api/health", { "Sec-Fetch-Site": "cross-site" })).status, 403);
+    assert.equal((await raw("/api/health", { "Tailscale-Funnel-Request": "?1" })).status, 403);
+  });
+
+  test("checks the address forwarded by tailscale serve", async () => {
+    assert.equal((await raw("/api/health", { "X-Forwarded-For": "100.64.0.9" })).status, 200);
+    assert.equal((await raw("/api/health", { "X-Forwarded-For": "203.0.113.9" })).status, 403);
+  });
+
+  test("changes need a matching Origin", async () => {
+    assert.equal((await raw("/api/power", {}, "POST")).status, 403);
+    assert.equal((await raw("/api/power", { Origin: "http://127.0.0.1:1" }, "POST")).status, 403);
+  });
+
+  test("WebSockets need a matching Origin", async () => {
+    for (const path of ["/ws/events", "/ws/terminal?device=mac-mini", "/ws/vnc?device=mac-mini"]) {
+      assert.equal(await rejected(path, {}), 403);
+      assert.equal(await rejected(path, { Origin: "https://evil.example" }), 403);
+    }
+    assert.equal(await rejected("/ws/terminal?device=iphone", { Origin: origin }), 400);
+    assert.equal(await rejected("/ws/terminal?device=mac-mini&session=a;b", { Origin: origin }), 400);
+    const folder = (path: string, device = "mac-mini") =>
+      rejected(`/ws/terminal?device=${device}&folder=${encodeURIComponent(path)}`, { Origin: origin });
+    assert.equal(await folder(base), 403);
+    assert.equal(await folder(join(root, "../secret.txt")), 403);
+    assert.equal(await folder("docs"), 403);
+    assert.equal(await folder(join(root, "escape.txt")), 403);
+    assert.equal(await folder(join(root, "hello.txt")), 400);
+    assert.equal(await folder(join(root, "$(id)")), 404);
+    assert.equal(await folder(root, "macbook-air"), 400);
+  });
+});
+
+describe("HTTP API", () => {
+  test("lists the four devices", async () => {
+    const devices = (await (await fetch(`${origin}/api/devices`)).json()) as FleetDevice[];
+    assert.deepEqual(devices.map((d) => d.id), ["mac-mini", "macbook-air", "ipad-air", "iphone"]);
+    assert.equal(devices.filter((d) => d.isHost).length, 1);
+  });
+
+  test("never runs an unconfirmed or invalid power action", async () => {
+    const bodies = [
+      { deviceId: "mac-mini", action: "sleep" },
+      { deviceId: "mac-mini", action: "restart", confirm: "true" },
+      { deviceId: "mac-mini", action: "explode", confirm: true },
+      { deviceId: "iphone", action: "lock", confirm: true },
+      null,
+    ];
+    for (const body of bodies) {
+      const res = await fetch(`${origin}/api/power`, {
+        method: "POST",
+        headers: { Origin: origin },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 400);
+    }
+  });
+
+  test("returns JSON errors and falls back to the app shell", async () => {
+    const missing = await fetch(`${origin}/api/nope`);
+    assert.equal(missing.status, 404);
+    assert.equal(((await missing.json()) as { code: string }).code, "not_found");
+    assert.match(await (await fetch(`${origin}/`)).text(), /Fleet/);
+    assert.equal((await fetch(`${origin}/assets/missing.js`)).status, 404);
+    assert.equal((await raw("/..%2f..%2fsecret.txt")).status, 403);
+  });
+});
+
+describe("files", () => {
+  test("lists inside the root only", async () => {
+    const res = await fetch(`${origin}/api/files?device=mac-mini`);
+    const listing = (await res.json()) as FileListing;
+    assert.equal(listing.path, root);
+    assert.equal(listing.parent, null);
+    assert.ok(listing.entries.find((e) => e.name === "docs")?.isDirectory);
+    const outside = await fetch(`${origin}/api/files?device=mac-mini&path=${encodeURIComponent(base)}`);
+    assert.equal(outside.status, 403);
+  });
+
+  test("blocks traversal and escaping symlinks", async () => {
+    for (const path of ["../secret.txt", join(root, "../secret.txt"), join(root, "escape.txt"), "/etc/passwd"]) {
+      assert.equal((await fetch(files(path))).status, 403, path);
+    }
+  });
+
+  test("serves content without letting it run as a page", async () => {
+    const html = await fetch(files(join(root, "page.html")));
+    assert.match(html.headers.get("content-type")!, /^text\/plain/);
+    const svg = await fetch(files(join(root, "image.svg")));
+    assert.match(svg.headers.get("content-security-policy")!, /sandbox/);
+    const download = await fetch(files(join(root, "hello.txt"), "&download=1"));
+    assert.match(download.headers.get("content-disposition")!, /^attachment/);
+    assert.equal(await download.text(), "hello world");
+  });
+
+  test("supports ranges", async () => {
+    const part = await fetch(files(join(root, "hello.txt")), { headers: { Range: "bytes=6-" } });
+    assert.equal(part.status, 206);
+    assert.equal(await part.text(), "world");
+    const bad = await fetch(files(join(root, "hello.txt")), { headers: { Range: "bytes=99-" } });
+    assert.equal(bad.status, 416);
+  });
+
+  test("uploads, refuses silent overwrites and leaves no partial files", async () => {
+    const created = await upload("año 1.txt", "one");
+    assert.equal(created.status, 201);
+    assert.equal(((await created.json()) as FileEntry).sizeBytes, 3);
+    assert.equal((await upload("año 1.txt", "two")).status, 409);
+    assert.equal(await readFile(join(root, "docs", "año 1.txt"), "utf8"), "one");
+    assert.equal((await upload("año 1.txt", "two", "&overwrite=1")).status, 201);
+    assert.equal(await readFile(join(root, "docs", "año 1.txt"), "utf8"), "two");
+    assert.equal((await upload("../evil.txt", "x")).status, 400);
+    assert.deepEqual(await readdir(join(root, "docs")), ["año 1.txt"]);
+  });
+});
+
+describe("WebSockets", () => {
+  test("syncs the clipboard between clients, and with the Mac only when enabled", async () => {
+    const open = async () => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`, { headers: { Origin: origin } });
+      const seen: ServerEvent[] = [];
+      const waiting = new Set<() => void>();
+      ws.on("message", (data) => {
+        seen.push(JSON.parse(String(data)) as ServerEvent);
+        for (const wake of waiting) wake();
+      });
+      const until = async (match: (event: ServerEvent) => boolean) => {
+        while (!seen.some(match)) {
+          await new Promise<void>((resolve) => waiting.add(resolve));
+        }
+        waiting.clear();
+      };
+      await once(ws, "open");
+      return { ws, seen, until };
+    };
+    const latest = (text: string) => (event: ServerEvent) =>
+      event.type === "clipboard" && event.clipboard.items[0]?.text === text;
+
+    const [a, b] = [await open(), await open()];
+    a.ws.send(JSON.stringify({ type: "clipboard:set", text: "shared" }));
+    await b.until(latest("shared"));
+    assert.equal(pasteboard.text, "copied before sync");
+
+    a.ws.send(JSON.stringify({ type: "clipboard:sync", enabled: true }));
+    await b.until((e) => e.type === "clipboard" && e.clipboard.macSyncEnabled);
+    pasteboard.text = "copied on the Mac";
+    await b.until(latest("copied on the Mac"));
+    b.ws.send(JSON.stringify({ type: "clipboard:set", text: "from phone" }));
+    await a.until(latest("from phone"));
+    assert.equal(pasteboard.text, "from phone");
+
+    pasteboard.secret = true;
+    pasteboard.text = "password manager secret";
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    assert.ok(!JSON.stringify([a.seen, b.seen]).includes("password manager secret"));
+    assert.ok(!JSON.stringify([a.seen, b.seen]).includes("copied before sync"));
+    a.ws.terminate();
+    b.ws.terminate();
+  });
+
+  test("runs a terminal with resizing and exit codes", async () => {
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/ws/terminal?device=mac-mini&cols=91&rows=33`,
+      { headers: { Origin: origin } },
+    );
+    let output = "";
+    let exit: unknown;
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) output += String(data);
+      else exit = JSON.parse(String(data));
+    });
+    const until = async (pattern: RegExp) => {
+      while (!pattern.test(output)) await once(ws, "message");
+    };
+    const input = (data: string) => ws.send(JSON.stringify({ type: "input", data }));
+    await once(ws, "open");
+    input("stty size\r");
+    await until(/33 91/);
+    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    input("stty size\r");
+    await until(/40 120/);
+    input("exit 7\r");
+    await once(ws, "close");
+    assert.deepEqual(exit, { type: "exit", code: 7 });
+  });
+
+  test("starts in a folder without running its name", async () => {
+    const folder = join(root, "docs", "a b;$(touch pwned)'");
+    await mkdir(folder);
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/ws/terminal?device=mac-mini&folder=${encodeURIComponent(folder)}`,
+      { headers: { Origin: origin } },
+    );
+    let output = "";
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) output += String(data);
+    });
+    await once(ws, "open");
+    ws.send(JSON.stringify({ type: "input", data: "ls -id . | tr -d ' .'; exit\r" }));
+    await once(ws, "close");
+    assert.ok(output.includes(String((await stat(folder)).ino)));
+    assert.deepEqual(await readdir(folder), []);
+    await rm(folder, { recursive: true });
+  });
+
+  test("answers without T3 Code and lists services", async () => {
+    const t3 = (await (await fetch(`${origin}/api/t3`)).json()) as T3State;
+    assert.deepEqual(t3.threads, []);
+    const services = await fetch(`${origin}/api/services`);
+    assert.equal(services.status, 200);
+    assert.ok(Array.isArray(await services.json()));
+    assert.equal((await raw("/api/services", { Origin: origin }, "POST")).status, 404);
+  });
+});
