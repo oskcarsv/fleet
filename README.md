@@ -1,6 +1,8 @@
 # Fleet
 
-Personal Tailscale fleet web dashboard & PWA for managing 4 Apple devices:
+A self-hosted dashboard for your Apple devices, private to your [Tailscale](https://tailscale.com) network. It runs on an always-on Mac mini and opens in any browser, or from the Home Screen of an iPhone or iPad.
+
+It is made for exactly four devices:
 
 - **Mac mini** (e.g. `your-mac-mini.tailnet.ts.net`) — Always-on host & primary compute node
 - **MacBook Air** (e.g. `your-macbook-air.tailnet.ts.net`) — Portable macOS workstation
@@ -9,13 +11,37 @@ Personal Tailscale fleet web dashboard & PWA for managing 4 Apple devices:
 
 Fleet finds the devices in `tailscale status --json`: a device matches when its Tailscale machine name (or else its host name) contains "mac mini", "macbook air", "ipad" or "iphone", with or without spaces and hyphens. Rename a machine in the Tailscale admin console if it is missing.
 
+## Features
+
+- **Fleet:** which devices are online, with CPU, memory, disk, battery and top processes of both Macs, Tailscale traffic per device, and lock, sleep, restart and wake.
+- **Screen:** see and control a Mac from a phone. A trackpad with the usual gestures, live typing, Mac shortcuts, pinch to zoom, and a clipboard that respects private items.
+- **Terminal:** a shell on either Mac, with `tmux` sessions and the keys that a touch keyboard lacks.
+- **Files:** browse, preview, upload and download on both Macs, plus a clipboard shared by all devices.
+- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, and the development servers that are running.
+
 ## Architecture
 
-- **Host:** Runs locally on the Mac mini, bound strictly to the Tailscale interface and `127.0.0.1`.
-- **Zero third-party servers:** Uses Tailscale + native macOS SSH and Screen Sharing (VNC).
-- **PWA-first:** Designed to be added to the iPhone and iPad Home Screen via Safari over Tailscale HTTPS.
+```
+ iPhone, iPad, Macs (browser or PWA)
+        │  HTTPS and WebSocket, inside the tailnet only
+        ▼
+ Tailscale Serve :8443 ──► Fleet server :4848 on the Mac mini
+                             │
+                             ├─ http/        guard: client IP, Host, Origin
+                             ├─ routes/      JSON API and WebSockets
+                             ├─ collectors/  telemetry, agents, services, traffic ──► ps, lsof, tailscale
+                             └─ services/    files, clipboard, power, terminal, screen
+                                   │
+                                   ├──► this Mac: file system, pseudo-terminal, Screen Sharing
+                                   └──► MacBook Air: SSH and Screen Sharing over Tailscale
+```
 
-See [SPEC.md](./SPEC.md) for the full product & technical specification and [AGENTS.md](./AGENTS.md) for repository conventions.
+- **Server:** TypeScript that Node.js runs directly. Its only dependency is `ws`.
+- **Client:** React and Vite, with xterm.js for the terminal and noVNC for the screen. `client/src` is divided into `features`, `components`, `hooks`, `lib` and `styles`.
+- **Contract:** both sides share the types in `shared/types.ts`.
+- **No third parties:** no cloud service, analytics or external assets. Fleet uses Tailscale and what macOS brings along.
+
+[SPEC.md](./SPEC.md) describes every module, and [CONTRIBUTING.md](./CONTRIBUTING.md) says where things go.
 
 ## Run it
 
@@ -31,7 +57,8 @@ npm start         # http://127.0.0.1:4848 and http://<tailscale-ip>:4848
 |---|---|
 | `npm run dev` | Server with reload plus the Vite dev server on `127.0.0.1:5173` |
 | `npm test` | Test suite |
-| `npm run check` | Type checks only |
+| `npm run lint` | Types, unused code and formatting |
+| `npm run format` | Formats the code |
 | `ops/install-launchd.sh install` | Start Fleet at login and keep it running |
 | `ops/tailscale-serve.sh enable` | HTTPS for the tailnet on port 8443 |
 
@@ -54,8 +81,41 @@ All optional, as environment variables. The LaunchAgent installer copies the one
 | `FLEET_HOST` | loopback and the Tailscale IPv4 | Comma-separated bind addresses; only loopback and Tailscale IPs are accepted |
 | `FLEET_FILES_ROOT` | home folder | Folder that the file browser cannot leave |
 | `FLEET_AIR_SSH_USER` | current user | User name on the MacBook Air |
-| `FLEET_AIR_MAC` | learned while it is online | MAC address for Wake-on-LAN |
+| `FLEET_AIR_MAC` | from the local settings | An extra MAC address for Wake-on-LAN |
+| `FLEET_CONFIG` | `~/Library/Application Support/fleet/config.json` | Local settings file, see below |
 | `FLEET_T3_HOME` | `~/.t3` | T3 Code's folder, read only, for the thread list |
 | `FLEET_T3_URL` | found through `tailscale serve` | Address of T3 Code when it is not served by this Mac |
 
-Fleet has no login: every device on the tailnet gets a shell as the user running it. Read [ops/SECURITY_CHECKLIST.md](./ops/SECURITY_CHECKLIST.md) first.
+### Local settings
+
+Fleet keeps what belongs to your own network in `FLEET_CONFIG`, outside the repository and readable only by you. It creates the file when it is needed:
+
+```json
+{
+  "clipboardSync": true,
+  "macs": { "macbook-air": ["02:00:00:00:00:01"] }
+}
+```
+
+- `clipboardSync`: share the Mac mini's clipboard from the start. Off unless you turn it on; the switch in Files is remembered here.
+- `macs`: addresses for Wake-on-LAN. Fleet adds the MacBook Air's address by itself once both Macs are on the same local network, or once Remote Login is on. To add it by hand, run `networksetup -getmacaddress Wi-Fi` on the MacBook Air. If that network uses a private Wi-Fi address, add that one as well (System Settings → Wi-Fi → Details): it is the address the network sees.
+
+Wake-on-LAN only reaches a Mac on the same local network as the Mac mini, with "Wake for network access" turned on. It does not work over Tailscale or from another network.
+
+## Security
+
+**Fleet has no login. Every device that can reach it gets a shell as the user running it.** The tailnet is the boundary, so limit who can reach the Mac mini with Tailscale ACLs, and never use Tailscale Funnel for Fleet.
+
+Inside that boundary, Fleet
+
+- listens on loopback and the Tailscale address only, and refuses other client addresses;
+- checks `Host` and `Origin`, so that websites open on your devices cannot use it;
+- keeps file access inside one folder, also through symbolic links;
+- asks before power actions;
+- keeps clipboard text in memory only, and leaves signing in to Screen Sharing to macOS.
+
+Read [ops/SECURITY_CHECKLIST.md](./ops/SECURITY_CHECKLIST.md) before you install it. It lists the known limits too.
+
+## License
+
+[MIT](./LICENSE)

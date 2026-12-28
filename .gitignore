@@ -7,3 +7,8 @@ build/
 *.log
 *.bak
 coverage/
+
+# Local Fleet settings (network addresses). They normally live outside the repository.
+config.json
+config.json.*.tmp
+.env.*

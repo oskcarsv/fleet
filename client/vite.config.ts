@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/vite";
-const target = "http://127.0.0.1:4848";
+const target = `http://127.0.0.1:${process.env.FLEET_PORT || 4848}`;
 export default defineConfig({
   plugins: [
     react(),

@@ -12,8 +12,11 @@ await mkdir(join(root, "app"), { recursive: true });
 await mkdir(data, { recursive: true });
 process.env.FLEET_FILES_ROOT = root;
 process.env.FLEET_T3_HOME = join(base, "t3");
-const { isSystemProgram, mergeServices, parseListeners, parseServeStatus } = await import("../server/services.ts");
-const { findT3Url, readT3, readThreads, threadStatus, threadUrl } = await import("../server/t3.ts");
+const { isSystemProgram, mergeServices, parseListeners } =
+  await import("../server/collectors/local-services.ts");
+const { findT3Url, readT3, readThreads, threadStatus, threadUrl } =
+  await import("../server/collectors/t3.ts");
+const { parseServeStatus } = await import("../server/tailscale/serve.ts");
 
 after(() => rm(base, { recursive: true, force: true }));
 
@@ -50,13 +53,22 @@ describe("services", () => {
   });
 
   test("ignores an unusable serve status", () => {
-    for (const raw of [null, "x", [], {}, { Web: null }, { Web: { bad: 1 } }, { Web: { "a:1/<script>": {} } }]) {
+    for (const raw of [
+      null,
+      "x",
+      [],
+      {},
+      { Web: null },
+      { Web: { bad: 1 } },
+      { Web: { "a:1/<script>": {} } },
+    ]) {
       assert.deepEqual(parseServeStatus(raw), []);
     }
   });
 
   test("counts a port on several addresses once", () => {
-    const output = "p10\ncnode\nf20\nn127.0.0.1:4848\nf21\nn100.64.0.1:4848\np11\ncMy App\nf3\nn[::1]:5173\nf4\nn*:*\n";
+    const output =
+      "p10\ncnode\nf20\nn127.0.0.1:4848\nf21\nn100.64.0.1:4848\np11\ncMy App\nf3\nn[::1]:5173\nf4\nn*:*\n";
     assert.deepEqual(parseListeners(output), [
       { pid: 10, port: 4848, process: "node" },
       { pid: 11, port: 5173, process: "My App" },
@@ -64,7 +76,10 @@ describe("services", () => {
   });
 
   test("recognizes parts of macOS", () => {
-    assert.equal(isSystemProgram("/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter"), true);
+    assert.equal(
+      isSystemProgram("/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter"),
+      true,
+    );
     assert.equal(isSystemProgram("/usr/libexec/rapportd"), true);
     assert.equal(isSystemProgram("/opt/homebrew/bin/node"), false);
     assert.equal(isSystemProgram("node"), false);
@@ -82,12 +97,15 @@ describe("services", () => {
       open,
       new Map([[1, "fleet"]]),
     );
-    assert.deepEqual(services.map((s) => [s.name, s.process, s.port, s.url, s.localUrl]), [
-      ["Port 3773", null, 3773, `https://${HOST}`, null],
-      ["fleet", "node", 4848, `https://${HOST}:8443`, "http://localhost:4848"],
-      ["Port 5173", null, 5173, `https://${HOST}:10000`, null],
-      ["Python", "Python", 8000, null, "http://localhost:8000"],
-    ]);
+    assert.deepEqual(
+      services.map((s) => [s.name, s.process, s.port, s.url, s.localUrl]),
+      [
+        ["Port 3773", null, 3773, `https://${HOST}`, null],
+        ["fleet", "node", 4848, `https://${HOST}:8443`, "http://localhost:4848"],
+        ["Port 5173", null, 5173, `https://${HOST}:10000`, null],
+        ["Python", "Python", 8000, null, "http://localhost:8000"],
+      ],
+    );
     assert.equal(new Set(services.map((s) => s.id)).size, services.length);
   });
 });
@@ -142,8 +160,10 @@ describe("T3 Code", () => {
         ('child', 'app', 'Child', '2026-01-04', NULL, NULL, '{"lineage":{"relationshipToParent":"subagent"}}'),
         ('gone', 'app', 'Deleted', '2026-01-04', NULL, '2026-01-04', '{}'),
         ('old', 'app', 'Archived', '2026-01-04', '2026-01-04', NULL, '{}');`);
-    db.prepare("INSERT INTO projection_projects VALUES ('app', 'App', ?), ('out', 'Outside', ?)")
-      .run(join(root, "app"), base);
+    db.prepare("INSERT INTO projection_projects VALUES ('app', 'App', ?), ('out', 'Outside', ?)").run(
+      join(root, "app"),
+      base,
+    );
     db.close();
     await writeFile(join(data, "server-runtime.json"), '{"port":4123}');
     await writeFile(join(data, "environment-id"), "env-1\n");
@@ -151,11 +171,21 @@ describe("T3 Code", () => {
     assert.equal(url, `http://${HOST}:4123`);
     assert.deepEqual(threads, [
       {
-        id: "live", title: "Working", project: "App", status: "running", lastActiveAt: "2026-01-01",
-        branch: "main", folder: join(root, "app"), url: `${url}/env-1/live`,
+        id: "live",
+        title: "Working",
+        project: "App",
+        status: "running",
+        lastActiveAt: "2026-01-01",
+        branch: "main",
+        folder: join(root, "app"),
+        url: `${url}/env-1/live`,
       },
       {
-        id: "new", title: "Newest", project: "Outside", status: "idle", lastActiveAt: "2026-01-03",
+        id: "new",
+        title: "Newest",
+        project: "Outside",
+        status: "idle",
+        lastActiveAt: "2026-01-03",
         url: `${url}/env-1/new`,
       },
     ]);

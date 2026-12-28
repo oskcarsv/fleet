@@ -8,7 +8,14 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { WebSocket } from "ws";
 import type { FleetApp } from "../server/app.ts";
-import type { FileEntry, FileListing, FleetDevice, ServerEvent, T3State } from "../shared/types.ts";
+import type {
+  FileEntry,
+  FileListing,
+  FleetDevice,
+  ServerEvent,
+  T3State,
+  TrafficState,
+} from "../shared/types.ts";
 
 const base = await realpath(await mkdtemp(join(tmpdir(), "fleet-test-")));
 const root = join(base, "root");
@@ -26,9 +33,10 @@ await symlink(join(base, "secret.txt"), join(root, "escape.txt"));
 process.env.FLEET_FILES_ROOT = root;
 process.env.SHELL = "/bin/sh";
 process.env.FLEET_T3_HOME = join(base, "no-t3");
+process.env.FLEET_CONFIG = join(base, "settings", "config.json");
 const { createApp } = await import("../server/app.ts");
 
-const pasteboard = { text: "copied before sync", secret: false };
+const pasteboard = { text: "copied before sync", secret: false, change: 0, markedConcealed: false };
 let app: FleetApp;
 let server: Server;
 let origin: string;
@@ -37,10 +45,12 @@ let port: number;
 before(async () => {
   app = createApp({
     clientDir,
+    idleBodyMs: 300,
     pasteboard: {
       read: async () => pasteboard.text,
-      write: async (text) => void (pasteboard.text = text),
-      isPrivate: async () => pasteboard.secret,
+      write: async (text, concealed = false) =>
+        void Object.assign(pasteboard, { text, markedConcealed: concealed, change: pasteboard.change + 1 }),
+      inspect: async () => ({ change: String(pasteboard.change), concealed: pasteboard.secret }),
     },
   });
   await app.start();
@@ -103,6 +113,26 @@ describe("request guard", () => {
     assert.equal((await raw("/api/health", { "X-Forwarded-For": "203.0.113.9" })).status, 403);
   });
 
+  test("does not accept a plain HTTP page behind the HTTPS proxy", async () => {
+    const proxied = (scheme: string) =>
+      raw("/api/power", { Origin: `${scheme}://127.0.0.1:${port}`, "X-Forwarded-Proto": "https" }, "POST");
+    assert.equal((await proxied("http")).status, 403);
+    assert.equal((await proxied("https")).status, 400);
+  });
+
+  test("ends a request whose body stops arriving", async () => {
+    const stalled = request({
+      host: "127.0.0.1",
+      port,
+      method: "POST",
+      path: "/api/power",
+      headers: { Origin: origin, "Content-Length": 100 },
+    });
+    stalled.write("{");
+    const [error] = (await once(stalled, "error")) as [NodeJS.ErrnoException];
+    assert.equal(error.code, "ECONNRESET");
+  });
+
   test("changes need a matching Origin", async () => {
     assert.equal((await raw("/api/power", {}, "POST")).status, 403);
     assert.equal((await raw("/api/power", { Origin: "http://127.0.0.1:1" }, "POST")).status, 403);
@@ -130,7 +160,10 @@ describe("request guard", () => {
 describe("HTTP API", () => {
   test("lists the four devices", async () => {
     const devices = (await (await fetch(`${origin}/api/devices`)).json()) as FleetDevice[];
-    assert.deepEqual(devices.map((d) => d.id), ["mac-mini", "macbook-air", "ipad-air", "iphone"]);
+    assert.deepEqual(
+      devices.map((d) => d.id),
+      ["mac-mini", "macbook-air", "ipad-air", "iphone"],
+    );
     assert.equal(devices.filter((d) => d.isHost).length, 1);
   });
 
@@ -174,7 +207,12 @@ describe("files", () => {
   });
 
   test("blocks traversal and escaping symlinks", async () => {
-    for (const path of ["../secret.txt", join(root, "../secret.txt"), join(root, "escape.txt"), "/etc/passwd"]) {
+    for (const path of [
+      "../secret.txt",
+      join(root, "../secret.txt"),
+      join(root, "escape.txt"),
+      "/etc/passwd",
+    ]) {
       assert.equal((await fetch(files(path))).status, 403, path);
     }
   });
@@ -239,14 +277,21 @@ describe("WebSockets", () => {
 
     a.ws.send(JSON.stringify({ type: "clipboard:sync", enabled: true }));
     await b.until((e) => e.type === "clipboard" && e.clipboard.macSyncEnabled);
-    pasteboard.text = "copied on the Mac";
+    Object.assign(pasteboard, { text: "copied on the Mac", change: pasteboard.change + 1 });
     await b.until(latest("copied on the Mac"));
     b.ws.send(JSON.stringify({ type: "clipboard:set", text: "from phone" }));
     await a.until(latest("from phone"));
     assert.equal(pasteboard.text, "from phone");
 
-    pasteboard.secret = true;
-    pasteboard.text = "password manager secret";
+    const saved = await readFile(process.env.FLEET_CONFIG!, "utf8");
+    assert.equal((JSON.parse(saved) as { clipboardSync: boolean }).clipboardSync, true);
+    assert.ok(!saved.includes("from phone"));
+
+    Object.assign(pasteboard, {
+      text: "password manager secret",
+      secret: true,
+      change: pasteboard.change + 1,
+    });
     await new Promise((resolve) => setTimeout(resolve, 3500));
     assert.ok(!JSON.stringify([a.seen, b.seen]).includes("password manager secret"));
     assert.ok(!JSON.stringify([a.seen, b.seen]).includes("copied before sync"));
@@ -255,10 +300,9 @@ describe("WebSockets", () => {
   });
 
   test("runs a terminal with resizing and exit codes", async () => {
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/ws/terminal?device=mac-mini&cols=91&rows=33`,
-      { headers: { Origin: origin } },
-    );
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/terminal?device=mac-mini&cols=91&rows=33`, {
+      headers: { Origin: origin },
+    });
     let output = "";
     let exit: unknown;
     ws.on("message", (data, isBinary) => {
@@ -276,6 +320,10 @@ describe("WebSockets", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     input("stty size\r");
     await until(/40 120/);
+    // None of these may bring the server down.
+    for (const message of ["null", "[]", "{", '{"type":"resize","cols":{"toString":1},"rows":null}'])
+      ws.send(message);
+    input("stty size\r");
     input("exit 7\r");
     await once(ws, "close");
     assert.deepEqual(exit, { type: "exit", code: 7 });
@@ -298,6 +346,38 @@ describe("WebSockets", () => {
     assert.ok(output.includes(String((await stat(folder)).ino)));
     assert.deepEqual(await readdir(folder), []);
     await rm(folder, { recursive: true });
+  });
+
+  test("moves clipboard text once, without keeping it", async () => {
+    const url = `${origin}/api/mac-clipboard`;
+    const post = (body: object, headers: Record<string, string> = { Origin: origin }) =>
+      fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    const get = async (query = "") => (await fetch(`${url}?device=mac-mini${query}`)).json();
+    const before = pasteboard.text;
+    pasteboard.secret = false;
+    assert.equal((await post({ deviceId: "mac-mini", text: "direct", concealed: true })).status, 200);
+    assert.deepEqual([pasteboard.text, pasteboard.markedConcealed], ["direct", true]);
+    assert.deepEqual(await get(), { text: "direct", concealed: false });
+    pasteboard.secret = true;
+    assert.deepEqual(await get(), { text: null, concealed: true });
+    assert.deepEqual(await get("&concealed=1"), { text: "direct", concealed: true });
+    assert.ok(!(await (await fetch(`${origin}/api/clipboard`)).text()).includes("direct"));
+    assert.equal((await post({ deviceId: "mac-mini", text: "", concealed: false })).status, 400);
+    assert.equal((await post({ deviceId: "mac-mini", text: "x" })).status, 400);
+    assert.equal((await post({ deviceId: "iphone", text: "x", concealed: false })).status, 400);
+    assert.equal(
+      (await post({ deviceId: "mac-mini", text: "x".repeat(1024 * 1024 + 1), concealed: false })).status,
+      413,
+    );
+    assert.equal((await post({ deviceId: "mac-mini", text: "x", concealed: false }, {})).status, 403);
+    Object.assign(pasteboard, { text: before, secret: false });
+  });
+
+  test("reports traffic without addresses", async () => {
+    const text = await (await fetch(`${origin}/api/traffic`)).text();
+    const traffic = JSON.parse(text) as TrafficState;
+    assert.equal(traffic.devices.length, traffic.available ? 4 : 0);
+    assert.doesNotMatch(text, /ts\.net|\d+\.\d+\.\d+\.\d+/);
   });
 
   test("answers without T3 Code and lists services", async () => {

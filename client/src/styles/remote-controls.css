@@ -1,0 +1,201 @@
+.connect {
+  margin: auto;
+  width: min(100%, 460px);
+  overflow: auto;
+}
+.connect .hardware {
+  display: block;
+  width: 190px;
+  max-width: 60%;
+  margin: 0 auto 14px;
+}
+.connect h2,
+.connect .badge {
+  text-align: center;
+}
+.connect p {
+  color: var(--sub);
+}
+.connect b {
+  color: var(--ink);
+}
+.connect .primary {
+  width: 100%;
+}
+.dock {
+  padding: 5px;
+  position: relative;
+}
+.remote input.remote-keyboard {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  color: transparent;
+  caret-color: transparent;
+  pointer-events: none;
+  font-size: 16px;
+}
+.keys {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.remote .keys button.primary {
+  background: var(--accent);
+  color: white;
+  font-size: 15px;
+}
+.remote .keys button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--solid);
+}
+@media (max-width: 749px) {
+  .keys {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 959px) {
+  .keys button[aria-pressed] {
+    flex-direction: column;
+    gap: 0;
+    font-size: 11px;
+  }
+  .remote .keys button {
+    padding-inline: 2px;
+  }
+}
+.extras {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--solid);
+  border-radius: 12px;
+  overflow: auto;
+  scroll-padding-top: 54px;
+  max-height: min(68dvh, calc(var(--height, 100dvh) - 116px - env(safe-area-inset-top)), 420px);
+  padding: 8px;
+  z-index: 4;
+  gap: 5px;
+  border: 1px solid var(--line);
+}
+.extras button {
+  flex-direction: column;
+  gap: 0;
+  font-size: 15px;
+}
+.extras :is(.find, h3, p) {
+  grid-column: 1 / -1;
+}
+.extras h3 {
+  color: var(--sub);
+  font-size: 12px;
+  padding: 6px 2px 0;
+}
+.extras .wide {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+.find {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  margin: -8px -8px 0;
+  padding: 8px;
+  background: var(--solid);
+}
+.find input {
+  flex: 1;
+}
+.extras small {
+  font-size: 11px;
+  white-space: normal;
+}
+.full:not(.showing) .dock {
+  position: absolute;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  width: 100%;
+}
+@media (max-width: 749px) {
+  .remote button {
+    font-size: 12px;
+    padding: 0 4px;
+    gap: 3px;
+  }
+  .zoom .segment {
+    width: auto;
+    flex: 1;
+  }
+  .zoom .segment button {
+    font-size: 11px;
+    padding: 0;
+  }
+  .zoom > button {
+    padding: 0;
+  }
+}
+@media (max-height: 540px) {
+  .connect .hardware {
+    display: none;
+  }
+  .connect {
+    display: flex;
+    flex-direction: column;
+  }
+  .connect .primary {
+    margin-top: 10px;
+    flex: none;
+  }
+  .connect p {
+    order: 1;
+  }
+}
+.remote :is(.keys, .extras) > button:not(.primary):active {
+  background: var(--active);
+}
+.remote .extras > button[aria-pressed="true"] small {
+  color: var(--solid);
+}
+.remote .extras > button {
+  min-height: 50px;
+}
+.remote .connect button {
+  font-size: 15px;
+}
+.connect > button:not(.primary) {
+  margin: 6px auto 0;
+}
+.remote .extras > button {
+  white-space: normal;
+}
+.remote.full:not(.side) .extras {
+  max-height: min(68dvh, calc(var(--height, 100dvh) - 172px - env(safe-area-inset-top)), 420px);
+}
+.transfer {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  margin-top: 14px;
+}
+.transfer button {
+  width: 100%;
+}
+.transfer label {
+  margin: 4px 0 2px;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+}
+.transfer textarea {
+  margin-top: 0;
+}

@@ -1,0 +1,48 @@
+.picker {
+  overflow: auto;
+}
+.terminal {
+  background: var(--solid);
+  flex: 1;
+  min-height: 80px;
+  border-radius: 12px;
+  overflow: hidden;
+  padding: 8px;
+}
+
+.bar {
+  padding: 5px;
+  overflow-x: auto;
+  flex: none;
+  scrollbar-width: none;
+  gap: 5px;
+}
+@media (any-pointer: coarse) {
+  .terminal .xterm-helper-textarea {
+    font-size: 16px !important;
+  }
+}
+.terminal .xterm .xterm-viewport,
+.terminal .xterm .xterm-scrollable-element {
+  background-color: transparent !important;
+}
+.bar button {
+  flex: none;
+}
+.shell-header button {
+  flex: none;
+}
+.folder-name {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+@media (max-height: 540px) {
+  .session:has(.terminal) .content > header:first-child {
+    display: none;
+  }
+}

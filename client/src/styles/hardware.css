@@ -1,0 +1,29 @@
+.hardware {
+  width: 30%;
+  max-width: 190px;
+}
+.hw-light {
+  fill: var(--hw-light);
+}
+.hw-metal {
+  fill: var(--hw-metal);
+}
+.hw-glass,
+.hw-led {
+  fill: var(--hw-glass);
+}
+.hw-screen {
+  fill: var(--hw-screen);
+}
+.hw-mark {
+  fill: none;
+}
+.lit .hw-screen {
+  fill: var(--hw-lit);
+}
+.lit .hw-led {
+  fill: white;
+}
+.lit .hw-mark {
+  fill: #ffffff80;
+}

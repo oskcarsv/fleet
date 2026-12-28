@@ -3,24 +3,18 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { HttpError } from "../server/lib/errors.ts";
 import {
   isAllowedBindAddress,
   isAllowedClientIp,
-  isInsideRoot,
   isLoopbackIp,
   isTailscaleIp,
   normalizeIp,
-  resolveJailedPath,
-  sanitizeFilename,
-  SecurityError,
-} from "../shared/security.ts";
+} from "../server/security/ip.ts";
+import { isInsideRoot, resolveJailedPath, sanitizeFilename } from "../server/security/path-jail.ts";
 
-function assertSecurityError(
-  err: unknown,
-  expectedCode: string,
-  expectedStatus: number,
-): boolean {
-  assert.ok(err instanceof SecurityError, `Expected SecurityError, got ${String(err)}`);
+function assertHttpError(err: unknown, expectedCode: string, expectedStatus: number): boolean {
+  assert.ok(err instanceof HttpError, `Expected HttpError, got ${String(err)}`);
   assert.equal(err.code, expectedCode);
   assert.equal(err.status, expectedStatus);
   return true;
@@ -85,7 +79,7 @@ describe("IP normalization and guards", () => {
     assert.equal(isAllowedClientIp("100.64.0.1:4848"), false);
     assert.equal(isAllowedClientIp("100.64.0.01"), false);
     assert.equal(isAllowedClientIp("localhost"), false);
-    assert.equal(isAllowedClientIp("192.168.1.5"), false);
+    assert.equal(isAllowedClientIp("192.168.77.10"), false);
     assert.equal(isAllowedClientIp("10.0.0.1"), false);
     assert.equal(isAllowedClientIp("0.0.0.0"), false);
     assert.equal(isAllowedClientIp("::"), false);
@@ -133,35 +127,14 @@ describe("Path jail", () => {
     await fs.writeFile(path.join(outsideDir, "secret.txt"), "outside-secret", "utf8");
 
     // Symlinks for testing escapes, valid internal links, broken links, and loops.
-    await fs.symlink(
-      path.join(outsideDir, "secret.txt"),
-      path.join(jailRoot, "escape-file"),
-    );
+    await fs.symlink(path.join(outsideDir, "secret.txt"), path.join(jailRoot, "escape-file"));
     await fs.symlink(outsideDir, path.join(jailRoot, "escape-dir"));
-    await fs.symlink(
-      path.join(jailRoot, "sub", "nested.txt"),
-      path.join(jailRoot, "inside-file-link"),
-    );
-    await fs.symlink(
-      path.join(jailRoot, "sub"),
-      path.join(jailRoot, "inside-dir-link"),
-    );
-    await fs.symlink(
-      path.join(outsideDir, "does-not-exist.txt"),
-      path.join(jailRoot, "broken-outside"),
-    );
-    await fs.symlink(
-      path.join(jailRoot, "missing-inside-target.txt"),
-      path.join(jailRoot, "broken-inside"),
-    );
-    await fs.symlink(
-      path.join(jailRoot, "loop-b"),
-      path.join(jailRoot, "loop-a"),
-    );
-    await fs.symlink(
-      path.join(jailRoot, "loop-a"),
-      path.join(jailRoot, "loop-b"),
-    );
+    await fs.symlink(path.join(jailRoot, "sub", "nested.txt"), path.join(jailRoot, "inside-file-link"));
+    await fs.symlink(path.join(jailRoot, "sub"), path.join(jailRoot, "inside-dir-link"));
+    await fs.symlink(path.join(outsideDir, "does-not-exist.txt"), path.join(jailRoot, "broken-outside"));
+    await fs.symlink(path.join(jailRoot, "missing-inside-target.txt"), path.join(jailRoot, "broken-inside"));
+    await fs.symlink(path.join(jailRoot, "loop-b"), path.join(jailRoot, "loop-a"));
+    await fs.symlink(path.join(jailRoot, "loop-a"), path.join(jailRoot, "loop-b"));
 
     realJailRoot = await fs.realpath(jailRoot);
   });
@@ -191,10 +164,7 @@ describe("Path jail", () => {
   });
 
   it("resolves valid relative, absolute, and internal symlink paths", async () => {
-    assert.equal(
-      await resolveJailedPath(jailRoot, "hello.txt"),
-      path.join(realJailRoot, "hello.txt"),
-    );
+    assert.equal(await resolveJailedPath(jailRoot, "hello.txt"), path.join(realJailRoot, "hello.txt"));
     assert.equal(
       await resolveJailedPath(jailRoot, path.join(jailRoot, "sub", "nested.txt")),
       path.join(realJailRoot, "sub", "nested.txt"),
@@ -214,68 +184,65 @@ describe("Path jail", () => {
   });
 
   it("does not double-decode URL-encoded segments", async () => {
-    assert.equal(
-      await resolveJailedPath(jailRoot, "%2e%2e"),
-      path.join(realJailRoot, "%2e%2e"),
-    );
+    assert.equal(await resolveJailedPath(jailRoot, "%2e%2e"), path.join(realJailRoot, "%2e%2e"));
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "%2e%2e/outside/secret.txt"),
-      (err: unknown) => assertSecurityError(err, "not_found", 404),
+      (err: unknown) => assertHttpError(err, "not_found", 404),
     );
   });
 
   it("blocks traversal, sibling prefix, and NUL bytes with 403", async () => {
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "../outside/secret.txt"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "sub/../../outside/secret.txt"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, path.join(siblingDir, "secret.txt")),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "/etc/passwd"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "/etc/definitely-missing-file-fleet"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "hello.txt\0.png"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
   });
 
   it("blocks symlink escapes to files and directories without leaking outside existence", async () => {
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "escape-file"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "escape-file/child"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "escape-dir"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "escape-dir/secret.txt"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     // Missing leaf inside an escaped symlink dir must still return 403, not 404.
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "escape-dir/nonexistent.txt"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "escape-dir/a/b/nonexistent.txt"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
   });
 
@@ -283,26 +250,26 @@ describe("Path jail", () => {
     // Broken symlink pointing outside must return 403 (never leak existence).
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "broken-outside"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     // Broken symlink pointing inside the jail returns 404.
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "broken-inside"),
-      (err: unknown) => assertSecurityError(err, "not_found", 404),
+      (err: unknown) => assertHttpError(err, "not_found", 404),
     );
     // Symlink loop returns 403.
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "loop-a"),
-      (err: unknown) => assertSecurityError(err, "path_forbidden", 403),
+      (err: unknown) => assertHttpError(err, "path_forbidden", 403),
     );
     // Missing leaf inside jail returns 404.
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "missing.txt"),
-      (err: unknown) => assertSecurityError(err, "not_found", 404),
+      (err: unknown) => assertHttpError(err, "not_found", 404),
     );
     await assert.rejects(
       () => resolveJailedPath(jailRoot, "sub/deep/missing.txt"),
-      (err: unknown) => assertSecurityError(err, "not_found", 404),
+      (err: unknown) => assertHttpError(err, "not_found", 404),
     );
   });
 });
@@ -340,7 +307,7 @@ describe("Filename sanitization", () => {
     for (const bad of invalidNames) {
       assert.throws(
         () => sanitizeFilename(bad),
-        (err: unknown) => assertSecurityError(err, "invalid_filename", 400),
+        (err: unknown) => assertHttpError(err, "invalid_filename", 400),
         `Expected sanitizeFilename(${JSON.stringify(bad)}) to throw`,
       );
     }

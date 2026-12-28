@@ -21,9 +21,13 @@ Fleet has **no login screen or user authentication by design**. Trust is enforce
 ### 3. Origin & Host Header Checks
 - The server validates the `Host` header against known local/Tailscale hosts (rejecting unknown `Host` values to defend against DNS rebinding).
 - Cross-origin WebSocket upgrades and state-mutating HTTP requests (`POST`, etc.) with a missing or mismatched `Origin` header are rejected.
+- Behind the HTTPS proxy, pages loaded over plain HTTP do not count as Fleet's own.
+- A request whose body stops arriving for two minutes is ended.
+- Machines shared into your tailnet from another one are never taken for one of the four devices, whatever their name, as long as Tailscale reports the tailnet's DNS suffix (MagicDNS).
 
 ### 4. File Browser Jail (`FLEET_FILES_ROOT`)
-- All file paths are resolved through `resolveJailedPath()` (rejecting NUL bytes, path traversal, sibling-prefix tricks, and symlink escapes) and upload filenames are validated by `sanitizeFilename()`.
+- On the Mac mini, all file paths are resolved through `resolveJailedPath()` (rejecting NUL bytes, path traversal, sibling-prefix tricks, and symlink escapes) and upload filenames are validated by `sanitizeFilename()`.
+- Local files are opened without following links, so a link swapped in after the check does not help. For the MacBook Air, a shell script resolves the path with `realpath` and applies the same rule, but it cannot rule out such a swap (see Known Limits).
 - **Default root is `$HOME`**, which includes dotfiles such as `~/.ssh`, `~/.zshrc`, and `~/.aws`.
 - To narrow file access to a dedicated folder (for example `~/Documents` or `~/Shared`), set `FLEET_FILES_ROOT`:
   ```bash
@@ -32,12 +36,15 @@ Fleet has **no login screen or user authentication by design**. Trust is enforce
 
 ### 5. Shared Clipboard & macOS Pasteboard Sync
 - The in-memory shared clipboard is synced over WebSockets only between connected tailnet devices.
-- Two-way mirroring to the Mac mini's native `pbcopy`/`pbpaste` pasteboard is **off by default** and must be toggled on explicitly. It then applies to every device until it is switched off or Fleet restarts.
+- Two-way mirroring to the Mac mini's native `pbcopy`/`pbpaste` pasteboard is **off by default** and must be toggled on explicitly. It then applies to every device until it is switched off. The choice, never the content, is remembered in the local settings file.
 - While it is on, anything copied on the Mac is shared. Items that password managers mark as concealed are skipped, but do not rely on every app marking them.
+- Remote Screen can also send to or get from the clipboard of the Mac on screen, once per tap. Private items are refused unless you allow it for that transfer. Text sent as private is marked concealed on the Mac.
+- Clipboard content stays in memory. It is never written to disk or to a log.
 
 ### 6. Confirmed Power Actions
 - `POST /api/power` (`lock`, `sleep`, `restart`, `wake`) requires an explicit confirmation payload (`"confirm": true`) after a UI confirmation dialog.
-- Optional MacBook Air settings use environment variables only (never hardcoded): `FLEET_AIR_SSH_USER` and `FLEET_AIR_MAC`.
+- Optional MacBook Air settings are never hardcoded: `FLEET_AIR_SSH_USER` and `FLEET_AIR_MAC` are environment variables.
+- Wake-on-LAN addresses live in `~/Library/Application Support/fleet/config.json` (mode `0600`), outside the repository. No API returns them. If you point `FLEET_CONFIG` elsewhere, keep it out of the repository; `config.json` is in `.gitignore` as a safeguard.
 
 ### 7. Tailnet-Only HTTPS (No Funnel)
 - Use `ops/tailscale-serve.sh` to proxy HTTPS on port `8443` (override via `FLEET_HTTPS_PORT`) to `http://127.0.0.1:4848`.
@@ -77,6 +84,21 @@ Replace tags with your own Tailscale device tags or explicit user/device grants,
 - On both Macs, enable **Screen Sharing** (*System Settings → General → Sharing → Screen Sharing*) and restrict access to your user account.
 - Screen Sharing itself also listens on the local network, protected by the macOS password. Fleet proxies WebSocket `/ws/vnc` to TCP port `5900` over localhost (Mac mini) or Tailscale IP (MacBook Air).
 - Never store VNC passwords in Fleet source files, plists, or environment variables.
+
+---
+
+## Known Limits
+
+These are accepted on purpose. Each needs access that already gives as much, or a design that Fleet does not have.
+
+- **Other macOS accounts on the Mac mini** can reach `127.0.0.1:4848`, and so a shell as your user. Do not run Fleet on a Mac with accounts you do not trust. Only a login, or a Unix socket behind Tailscale Serve, would change this.
+- **Plain HTTP on port `4848`** is encrypted by Tailscale between devices, but the browser treats the page as insecure. Prefer the HTTPS address, and cover both ports in the ACLs.
+- **Files on the MacBook Air:** a shell cannot check and open a path in one step. Someone who can already change files in that account could swap a folder in between. The same holds for the last step of an upload on the Mac mini.
+- **SSH host keys** are trusted on first use (`accept-new`). Connect once by hand and compare the key if that matters to you.
+- **Learned network addresses** come from the local network and could be forged there. The worst result is a wake packet for the wrong machine; hardware addresses you added are never dropped.
+- **Upload space:** one upload is limited to 10 GB, but there is no limit for all uploads together.
+- **Watch mode and private clipboard items** protect against mistakes, not against a hostile device on the tailnet, which could open a shell anyway.
+- **PDF previews** rely on the browser's own viewer, because it does not work in a sandbox.
 
 ---
 

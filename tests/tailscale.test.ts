@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  findSelfDnsName,
-  findSelfTailscaleIps,
-  parseTailscaleStatus,
-} from "../shared/security.ts";
+import { findSelfDnsName, findSelfTailscaleIps, parseTailscaleStatus } from "../server/tailscale/status.ts";
 
 function makeFullStatusFixture() {
   return {
@@ -55,6 +51,26 @@ function makeFullStatusFixture() {
 }
 
 describe("parseTailscaleStatus", () => {
+  it("ignores machines shared from another tailnet, whatever they are called", () => {
+    const status = makeFullStatusFixture();
+    const impostor = {
+      ...status.Peer["nodekey:air"],
+      DNSName: "macbook-air.tailnet.ts.net.",
+      TailscaleIPs: ["100.64.10.66"],
+      Online: true,
+    };
+    const airOf = (raw: object) => parseTailscaleStatus(raw).find((device) => device.id === "macbook-air");
+    const shared = { ...status, Peer: { ...status.Peer, "nodekey:impostor": impostor } };
+    for (const known of [
+      { MagicDNSSuffix: "tail00001.ts.net" },
+      { CurrentTailnet: { MagicDNSSuffix: "tail00001.ts.net" } },
+    ]) {
+      assert.equal(airOf({ ...shared, ...known })?.tailscaleIp, "100.64.10.2");
+    }
+    const sharee = { ...status, Peer: { "nodekey:sharee": { ...impostor, ShareeNode: true } } };
+    assert.equal(airOf(sharee)?.tailscaleIp, "");
+  });
+
   it("returns 4 devices in canonical order with neutral labels and stripped DNS dots", () => {
     const devices = parseTailscaleStatus(makeFullStatusFixture());
 
@@ -268,13 +284,7 @@ describe("findSelfTailscaleIps and findSelfDnsName", () => {
   it("extracts valid Tailscale IPs of Self and filters out non-Tailscale IPs", () => {
     const ips = findSelfTailscaleIps({
       Self: {
-        TailscaleIPs: [
-          "100.64.10.1",
-          "fd7a:115c:a1e0::10",
-          "192.168.1.50",
-          "100.64.10.1",
-          "not-an-ip",
-        ],
+        TailscaleIPs: ["100.64.10.1", "fd7a:115c:a1e0::10", "192.168.77.100", "100.64.10.1", "not-an-ip"],
       },
     });
 

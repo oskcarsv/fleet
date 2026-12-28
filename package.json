@@ -1,6 +1,7 @@
 {
   "name": "fleet",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,11 +16,15 @@
     "build": "npm run check && npm run build --workspace=client",
     "start": "node server/index.ts",
     "test": "node --test 'tests/**/*.test.ts'",
+    "lint": "npm run check && npm run format:check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "check": "npm run check --workspace=server && tsc -p tests/tsconfig.json --noEmit && npm run check --workspace=client"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
+    "prettier": "^3.10.3",
     "typescript": "^7.1.2"
   }
 }

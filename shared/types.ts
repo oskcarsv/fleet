@@ -118,6 +118,53 @@ export interface LocalService {
   localUrl: string | null;
 }
 
+/** relay: through DERP or a peer relay. null: no session, so there is no path. */
+export type TrafficPath = "direct" | "relay" | null;
+
+export interface TrafficSample {
+  at: string;
+  /** Bytes per second, as seen by the host. */
+  sent: number;
+  received: number;
+}
+
+export interface DeviceTraffic {
+  id: DeviceId;
+  name: string;
+  isHost: boolean;
+  online: boolean;
+  path: TrafficPath;
+  /** Tailscale's own counters on the host. They restart when a device has been idle. 0 for the host. */
+  sentBytes: number;
+  receivedBytes: number;
+  /** null until two readings exist. */
+  sentPerSecond: number | null;
+  receivedPerSecond: number | null;
+  /** Oldest first, a few minutes at most. In memory only. */
+  history: TrafficSample[];
+}
+
+/** Holds no addresses or host names on purpose. */
+export interface TrafficState {
+  /** false when Tailscale did not answer; devices is empty then. */
+  available: boolean;
+  devices: DeviceTraffic[];
+}
+
+export interface MacClipboardRequest {
+  deviceId: DeviceId;
+  text: string;
+  /** Marks the text as concealed, so clipboard managers and Fleet's sync skip it. */
+  concealed: boolean;
+}
+
+export interface MacClipboard {
+  /** null when the clipboard is empty, holds no text, or was withheld. */
+  text: string | null;
+  /** The copying app marked it as private, as password managers do. */
+  concealed: boolean;
+}
+
 /* ------------------------------------------------------------------ *
  * HTTP API contract. Every non-2xx JSON response body is an ApiError.
  *
@@ -133,6 +180,10 @@ export interface LocalService {
  * POST /api/files/upload?device=ID&path=DIR&name=N[&overwrite=1]
  *      (raw file bytes as the body)                 -> FileEntry
  * GET  /api/clipboard                               -> ClipboardState
+ * GET  /api/mac-clipboard?device=ID[&concealed=1]   -> MacClipboard
+ *      (concealed text is withheld unless concealed=1; nothing is stored)
+ * POST /api/mac-clipboard      (MacClipboardRequest) -> { ok: true }
+ * GET  /api/traffic                                 -> TrafficState
  * GET  /api/agents                                  -> CodingAgentSession[]
  * GET  /api/t3                                      -> T3State
  * GET  /api/services                                -> LocalService[]
@@ -189,16 +240,17 @@ export interface FileListing {
 export interface ClipboardState {
   /** Newest first. In memory only. */
   items: ClipboardItem[];
-  /** Mirrors the host Mac's pasteboard in both directions. Off by default. */
+  /** Mirrors the host Mac's pasteboard in both directions. Off until switched on; the host remembers it. */
   macSyncEnabled: boolean;
 }
 
 export type ServerEvent =
   | { type: "devices"; devices: FleetDevice[] }
   | { type: "telemetry"; telemetry: SystemTelemetry }
-  | { type: "telemetry-error"; deviceId: DeviceId; message: string }
+  | { type: "telemetry-error"; deviceId: DeviceId; code: string; message: string }
   | { type: "agents"; agents: CodingAgentSession[] }
   | { type: "t3"; t3: T3State }
+  | { type: "traffic"; traffic: TrafficState }
   | { type: "clipboard"; clipboard: ClipboardState }
   | { type: "error"; message: string };
 
@@ -208,9 +260,7 @@ export type ClientEvent =
   | { type: "clipboard:sync"; enabled: boolean };
 
 export type TerminalClientMessage =
-  | { type: "input"; data: string }
-  | { type: "resize"; cols: number; rows: number };
+  { type: "input"; data: string } | { type: "resize"; cols: number; rows: number };
 
 export type TerminalServerMessage =
-  | { type: "exit"; code: number | null }
-  | { type: "error"; message: string };
+  { type: "exit"; code: number | null } | { type: "error"; message: string };

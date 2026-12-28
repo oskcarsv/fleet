@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import {
-  assess,
-  groupAgents,
-  identifyAgent,
-  parseDuration,
-  parseProcesses,
-  redactCommand,
-} from "../server/agents.ts";
-import { shellQuote } from "../server/exec.ts";
-import { parseRange, parseRemoteEntries } from "../server/files.ts";
-import { parsePing } from "../server/network.ts";
-import { magicPacket } from "../server/power.ts";
-import { parseBattery, parseDisk, parseMemoryUsed } from "../server/telemetry.ts";
-import { parseTmuxSessions } from "../server/terminal.ts";
+import { assess } from "../server/collectors/agents/health.ts";
+import { identifyAgent, redactCommand } from "../server/collectors/agents/identify.ts";
+import { groupAgents, parseDuration, parseProcesses } from "../server/collectors/agents/processes.ts";
+import { parseBattery, parseDisk, parseMemoryUsed } from "../server/collectors/telemetry.ts";
+import { parseTmuxSessions } from "../server/collectors/tmux.ts";
+import { shellQuote } from "../server/lib/exec.ts";
+import { parseRange } from "../server/services/files/content.ts";
+import { clampSize } from "../server/services/terminal.ts";
+import { magicPacket } from "../server/services/wake.ts";
+import { parsePing } from "../server/tailscale/network.ts";
 
 describe("agents", () => {
   test("recognises agents by program, not by mention", () => {
@@ -21,7 +17,10 @@ describe("agents", () => {
     assert.equal(identifyAgent("/opt/bin/codex app-server")?.provider, "codex");
     assert.equal(identifyAgent("/opt/bin/agy acp")?.provider, "antigravity");
     assert.equal(identifyAgent("node /x/@anthropic-ai/claude-code/cli.js")?.provider, "claude");
-    assert.equal(identifyAgent("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")?.provider, "t3");
+    assert.equal(
+      identifyAgent("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")?.provider,
+      "t3",
+    );
     assert.equal(identifyAgent("/bin/zsh -c echo claude"), null);
     assert.equal(identifyAgent("vim codex.md"), null);
   });
@@ -37,7 +36,10 @@ describe("agents", () => {
       ].join("\n"),
     );
     const groups = groupAgents(rows).map((g) => [g.root.pid, g.tree.map((r) => r.pid)]);
-    assert.deepEqual(groups, [[10, [10, 11]], [20, [20, 21]]]);
+    assert.deepEqual(groups, [
+      [10, [10, 11]],
+      [20, [20, 21]],
+    ]);
   });
 
   test("tells active, idle and stalled apart", () => {
@@ -49,7 +51,10 @@ describe("agents", () => {
         ),
       )[0]!;
     const minute = 60_000;
-    for (const [tool, expected] of [[true, "stalled"], [false, "idle"]] as const) {
+    for (const [tool, expected] of [
+      [true, "stalled"],
+      [false, "idle"],
+    ] as const) {
       const first = assess(sample("0:01.00", tool), undefined, 0);
       assert.equal(first.health, "idle");
       const busy = assess(sample("0:05.00", tool), first.next, 10_000);
@@ -88,12 +93,20 @@ describe("parsers", () => {
       "/dev/disk3s5 1000 200 700 23% 1 2 0% /System/Volumes/Data\n";
     assert.deepEqual(parseDisk(df), { total: 1000 * 1024, used: 300 * 1024 });
     assert.deepEqual(parseBattery("Now drawing from 'AC Power'\n"), { percent: null, charging: null });
-    assert.deepEqual(parseBattery("-InternalBattery-0 80%; discharging; 3:00"), { percent: 80, charging: false });
+    assert.deepEqual(parseBattery("-InternalBattery-0 80%; discharging; 3:00"), {
+      percent: 80,
+      charging: false,
+    });
     assert.deepEqual(parseBattery("-InternalBattery-0 80%; charging; 1:00"), { percent: 80, charging: true });
   });
 
-  test("ping, tmux, ranges and remote listings", () => {
-    assert.equal(parsePing("pong from a (100.64.0.1) via DERP(x) in 1.5s\npong from a (100.64.0.1) via 10.0.0.1:1 in 12ms\n"), 12);
+  test("ping, tmux and ranges", () => {
+    assert.equal(
+      parsePing(
+        "pong from a (100.64.0.1) via DERP(x) in 1.5s\npong from a (100.64.0.1) via 10.0.0.1:1 in 12ms\n",
+      ),
+      12,
+    );
     assert.equal(parsePing("ping timed out"), null);
     assert.deepEqual(parseTmuxSessions("2 1 0 my work\n"), [
       { name: "my work", windows: 2, attached: true, createdAt: "1970-01-01T00:00:00.000Z" },
@@ -101,8 +114,25 @@ describe("parsers", () => {
     assert.deepEqual(parseRange("bytes=-3", 10), { start: 7, end: 9 });
     assert.equal(parseRange("bytes=5-2", 10), "invalid");
     assert.equal(parseRange(undefined, 10), null);
-    const entries = parseRemoteEntries("@@Directory|64|1|/r/a b\n@@Regular File|5|2|/r/new\nline.txt\n");
-    assert.deepEqual(entries.map((e) => [e.name, e.isDirectory]), [["a b", true], ["new\nline.txt", false]]);
+  });
+
+  test("terminal sizes from untrusted messages", () => {
+    assert.equal(clampSize("91", 80), 91);
+    assert.equal(clampSize(1e9, 80), 1000);
+    // Number() throws on the last two.
+    for (const bad of [
+      null,
+      undefined,
+      "x",
+      0,
+      -1,
+      NaN,
+      [90],
+      { valueOf: 1, toString: 1 },
+      JSON.parse('{"toString":1}'),
+    ]) {
+      assert.equal(clampSize(bad, 80), 80);
+    }
   });
 
   test("shell quoting and wake packets", () => {

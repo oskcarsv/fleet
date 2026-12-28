@@ -1,7 +1,9 @@
 import type { Server } from "node:http";
 import { isIPv4 } from "node:net";
 import { createApp } from "./app.ts";
-import { config } from "./config.ts";
+import { config } from "./lib/config.ts";
+import { ownMacs } from "./lib/mac-address.ts";
+import { rememberMac } from "./lib/settings.ts";
 
 const app = createApp();
 const servers = new Map<string, Server>();
@@ -45,6 +47,7 @@ async function syncListeners(): Promise<void> {
 await app.start();
 await syncListeners();
 if (servers.size === 0) process.exit(1); // launchd starts it again.
+for (const mac of ownMacs()) rememberMac(app.network.hostDevice.id, mac);
 
 setInterval(() => {
   app.network

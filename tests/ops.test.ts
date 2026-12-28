@@ -45,11 +45,7 @@ describe("ops artifacts and scripts", () => {
     for (const script of [LAUNCHD_SCRIPT, SERVE_SCRIPT]) {
       await execFileAsync("/bin/bash", ["-n", script]);
       const stat = await fs.stat(script);
-      assert.notEqual(
-        stat.mode & 0o111,
-        0,
-        `${path.basename(script)} must be executable`,
-      );
+      assert.notEqual(stat.mode & 0o111, 0, `${path.basename(script)} must be executable`);
       const source = await fs.readFile(script, "utf8");
       assert.match(source, /set -euo pipefail/);
     }
@@ -58,11 +54,7 @@ describe("ops artifacts and scripts", () => {
   it("never invokes 0.0.0.0, tailscale funnel, tailscale serve reset, or sudo in ops scripts", async () => {
     for (const file of [PLIST_PATH, LAUNCHD_SCRIPT, SERVE_SCRIPT, DEV_SCRIPT]) {
       const content = await fs.readFile(file, "utf8");
-      assert.equal(
-        content.includes("0.0.0.0"),
-        false,
-        `${path.basename(file)} must not reference 0.0.0.0`,
-      );
+      assert.equal(content.includes("0.0.0.0"), false, `${path.basename(file)} must not reference 0.0.0.0`);
       assert.equal(
         /\btailscale\b[^\n]*\bfunnel\b/i.test(content),
         false,
@@ -73,18 +65,14 @@ describe("ops artifacts and scripts", () => {
         false,
         `${path.basename(file)} must not invoke tailscale serve reset`,
       );
-      assert.equal(
-        /\bsudo\b/.test(content),
-        false,
-        `${path.basename(file)} must not invoke sudo`,
-      );
+      assert.equal(/\bsudo\b/.test(content), false, `${path.basename(file)} must not invoke sudo`);
     }
   });
 
   it("uses neutral Fleet naming in package manifests and plist identifier", async () => {
-    const rootPkg = JSON.parse(
-      await fs.readFile(path.join(REPO_ROOT, "package.json"), "utf8"),
-    ) as { name: string };
+    const rootPkg = JSON.parse(await fs.readFile(path.join(REPO_ROOT, "package.json"), "utf8")) as {
+      name: string;
+    };
     const serverPkg = JSON.parse(
       await fs.readFile(path.join(REPO_ROOT, "server", "package.json"), "utf8"),
     ) as { name: string };

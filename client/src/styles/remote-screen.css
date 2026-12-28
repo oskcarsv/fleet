@@ -1,0 +1,158 @@
+.remote {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1;
+}
+.view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 66px;
+  border-radius: 12px;
+}
+.controlling .view {
+  outline: 1.5px solid var(--sub);
+}
+.stage {
+  flex: 1;
+  overflow: auto;
+  touch-action: none;
+  border-radius: 12px;
+  background: #09090b;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.screen {
+  width: 100%;
+  height: 100%;
+}
+.screen > div {
+  background: #09090b !important;
+}
+.remote button {
+  font-size: 13px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.tools,
+.zoom,
+.float {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tools span {
+  font-size: 12px;
+  padding: 0 8px;
+}
+.zoom .segment {
+  width: min(240px, 50%);
+  margin-left: auto;
+}
+.cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.pad {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: grid;
+  place-items: center;
+  height: clamp(76px, 19dvh, 220px);
+  flex: none;
+  padding: 6px;
+  text-align: center;
+  color: var(--sub);
+  font-size: 13px;
+}
+.remote.full {
+  position: fixed;
+  inset: var(--top, 0) 0 auto;
+  height: var(--height, 100dvh);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  background: var(--base);
+  z-index: 10;
+}
+.float {
+  align-self: center;
+  border-radius: 12px;
+  padding: 0 6px;
+}
+.full:not(.showing) :is(.tools, .zoom, .pad, .cursor) {
+  display: none;
+}
+.full:not(.showing) .float {
+  position: absolute;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+}
+@media (max-width: 749px) {
+  .remote .tools span {
+    font-size: 11px;
+    padding: 0 2px;
+    white-space: nowrap;
+  }
+  .tools {
+    justify-content: space-around;
+  }
+}
+@media (max-height: 540px) {
+  #root:has(.stage:not([hidden])) nav,
+  .session:has(.stage:not([hidden])) .content > header:first-child {
+    display: none;
+  }
+  main.session:has(.stage:not([hidden])) {
+    padding-block: 3px;
+  }
+  .remote {
+    gap: 2px;
+  }
+}
+@media (max-height: 540px) and (max-width: 749px) {
+  .remote:not(.side) .zoom {
+    display: none;
+  }
+  .remote:not(.side) .pad {
+    height: 76px;
+  }
+}
+.typing .remote :is(.tools, .zoom) {
+  display: none;
+}
+.typing .pad {
+  height: 76px;
+}
+@media (max-width: 374px) {
+  .remote .tools span {
+    font-size: 0;
+  }
+}
+
+.tools .watching::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--sub);
+  border-radius: 50%;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.remote .take {
+  background: var(--ink);
+  color: var(--solid);
+}
+.remote .fit {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--solid);
+  border: 1px solid var(--line);
+}

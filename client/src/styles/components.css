@@ -1,0 +1,234 @@
+.segment {
+  display: flex;
+  position: relative;
+  padding: 0 3px;
+}
+.segment button {
+  position: relative;
+  flex: 1;
+  white-space: nowrap;
+  color: var(--sub);
+  font-size: 13px;
+  background: none;
+}
+.segment button[aria-pressed="true"] {
+  color: var(--ink);
+  background: none;
+}
+.menu {
+  position: fixed;
+  z-index: 30;
+  padding: 6px;
+  width: max-content;
+  min-width: 182px;
+  max-width: 95vw;
+  overflow: auto;
+}
+.menu button {
+  width: 100%;
+  justify-content: space-between;
+  color: var(--ink);
+}
+.menu button:focus {
+  background: var(--well);
+}
+.toast {
+  position: fixed;
+  bottom: 110px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 22px;
+  z-index: 40;
+  max-width: 90vw;
+}
+dialog {
+  margin: auto;
+  padding: 22px;
+  width: min(94vw, 580px);
+  max-height: 84dvh;
+  color: var(--ink);
+}
+dialog::backdrop {
+  background: #0005;
+}
+dialog label {
+  margin-bottom: 10px;
+}
+dialog input {
+  flex: 1;
+}
+dialog form button {
+  display: inline-flex;
+}
+iframe {
+  width: 100%;
+  height: 65dvh;
+}
+dialog img {
+  max-height: 65dvh;
+  object-fit: contain;
+  margin: auto;
+}
+.row {
+  flex-wrap: wrap;
+}
+.grid,
+.files,
+.devices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.badge {
+  font-weight: 550;
+}
+.warn {
+  color: var(--warm);
+}
+.skeleton {
+  height: 150px;
+}
+@media (max-width: 749px) {
+  .segment button {
+    padding: 0 4px;
+  }
+}
+.panel,
+.menu,
+dialog,
+.toast,
+.float,
+.dock,
+.bar {
+  background: var(--solid);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+.panel {
+  padding: 15px 17px;
+}
+.menu,
+dialog,
+.toast,
+.float {
+  box-shadow: 0 6px 24px #0002;
+}
+.tools,
+.segment,
+.battery,
+button.secondary {
+  background: var(--well);
+  border-radius: 10px;
+}
+.segment i {
+  position: absolute;
+  left: 0;
+  inset-block: 4px;
+  clip-path: inset(0 3px round 7px);
+  background: var(--selection);
+  pointer-events: none;
+}
+button.primary {
+  background: var(--accent);
+  color: white;
+  border-radius: 10px;
+}
+.good::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #159669;
+  border-radius: 50%;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.bar button,
+.remote :is(.keys, .extras) > button {
+  color: var(--ink);
+  background: var(--cap);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.bar button[aria-pressed="true"],
+.remote .extras > button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--solid);
+}
+@media (max-width: 959px) {
+  dialog.sheet {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: none;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+    padding-inline: max(22px, env(safe-area-inset-left)) max(22px, env(safe-area-inset-right));
+  }
+  .panel {
+    padding: 12px 14px;
+  }
+}
+@supports ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
+  @media (prefers-reduced-transparency: no-preference) {
+    .menu,
+    dialog,
+    .float {
+      background: color-mix(in srgb, var(--solid) 92%, transparent);
+      -webkit-backdrop-filter: blur(20px);
+      backdrop-filter: blur(20px);
+    }
+  }
+}
+.panel.compact-list {
+  padding-block: 2px;
+}
+.compact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.compact-row {
+  padding-block: 8px;
+}
+.compact-row + .compact-row,
+.compact-row + button {
+  border-top: 1px solid var(--line);
+}
+.compact-row + button {
+  width: 100%;
+}
+.compact-row > :not(.grow) {
+  flex: none;
+}
+.compact-row strong {
+  font-weight: 600;
+}
+.ellipsis {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact-row + button {
+  border-radius: 0;
+}
+@media (max-width: 540px) {
+  .compact-row {
+    gap: 7px;
+  }
+  .compact-row small {
+    font-size: 12px;
+  }
+  .compact-row .button {
+    font-size: 13px;
+    padding-inline: 2px;
+  }
+}
+.item,
+details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 6px;
+}

@@ -1,0 +1,140 @@
+.stack {
+  display: grid;
+  gap: 16px;
+}
+.ping {
+  padding: 0 10px;
+  font-size: 13px;
+}
+.addresses {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.addresses button {
+  padding: 0;
+  justify-content: flex-start;
+  font-size: 13px;
+  color: var(--sub);
+}
+.addresses button:first-child {
+  color: var(--ink);
+  flex: none;
+}
+.addresses span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.addresses svg:not(.hardware) {
+  width: 14px;
+}
+.metrics {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 6px;
+}
+.metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.metrics div {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 560;
+}
+progress {
+  grid-area: 1 / 2;
+  height: 4px;
+  width: 100%;
+  appearance: none;
+  background: var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  --meter: var(--sub);
+}
+progress::-webkit-progress-bar {
+  background: transparent;
+}
+progress::-webkit-progress-value {
+  background: var(--meter);
+}
+.metrics code {
+  font: inherit;
+  font-weight: 600;
+}
+.processes {
+  padding: 0;
+  font-size: 13px;
+}
+.battery {
+  padding: 3px 6px;
+  margin-left: 4px;
+}
+.actions {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.actions > * {
+  flex: auto;
+  padding: 0 6px;
+}
+.actions button svg:last-child {
+  display: none;
+}
+.offline .actions {
+  margin-top: 12px;
+}
+@media (max-width: 749px) {
+  .devices {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .stack {
+    display: contents;
+  }
+  .device[data-device="ipad-air"] {
+    order: 1;
+  }
+  .device[data-device="iphone"] {
+    order: 2;
+  }
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .actions a,
+  .actions button {
+    font-size: 13px;
+    padding: 0 4px;
+  }
+  .metrics div {
+    gap: 6px;
+  }
+  .device .hardware {
+    width: 33%;
+  }
+  .addresses {
+    gap: 14px;
+  }
+  .addresses button {
+    font-size: 12px;
+  }
+  .ping {
+    padding: 0 8px;
+  }
+}
+progress[data-level="warm"] {
+  --meter: #ba812e;
+}
+progress[data-level="high"] {
+  --meter: #c65350;
+}
+progress::-moz-progress-bar {
+  background: var(--meter);
+}

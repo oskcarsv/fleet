@@ -13,12 +13,12 @@
 > Note: Device discovery must read live from `tailscale status --json` (fallback: `/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`) rather than hardcoding IPs, matching devices dynamically by DNSName/HostName while gracefully handling offline peers.
 
 ## 2. Visual Design & UX
-- **Aesthetic:** Apple-native liquid/frosted glass (`backdrop-filter: blur(...)`, subtle translucent borders, soft depth shadows), inspired by Orbit and NodeHQ.
+- **Aesthetic:** Quiet and monochrome, close to native Apple interfaces. Flat surfaces and thin borders; no gradients, glows or decoration.
 - **Themes:** Automatic + manual **Light & Dark mode**.
 - **Typography:** Clean Apple system font stack (`-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif`) with monospace (`"SF Mono", ui-monospace`) for telemetry and terminal views.
 - **Responsive Navigation:**
   - **Mobile (iPhone / narrow iPad):** Fixed bottom tab bar with safe-area padding (`env(safe-area-inset-bottom)`) for 5 tabs: *Fleet*, *Screen*, *Terminal*, *Files*, *Agents*.
-  - **Desktop (Mac mini / MacBook Air / landscape iPad):** Frosted left sidebar with live host status indicator.
+  - **Desktop (Mac mini / MacBook Air / landscape iPad):** Left sidebar with live host status indicator.
 - **PWA:** Full `manifest.webmanifest`, Apple touch icon, `apple-mobile-web-app-capable`, `viewport-fit=cover`, and offline shell caching.
 
 ## 3. Core Modules
@@ -27,13 +27,19 @@
 - Live Tailscale mesh status parsed from `tailscale status --json`: online/offline badge, Tailscale IPv4, DNS name, OS, last seen, and optional latency ping.
 - Live system telemetry for **Mac mini** (local) and **MacBook Air** (over SSH when online):
   - CPU usage %, memory used/total, disk used/total, uptime, battery % + charging state (MacBook Air), and top processes by CPU/RAM.
+  - While SSH on the MacBook Air is closed, its card asks to enable Remote Login. Live data appears by itself once SSH answers.
+- **Tailscale traffic:** a small map of the devices around the host, and for each online device the path (*Direct*, *Relay* or *Idle*), the current rate, a short graph and the totals. `GET /api/traffic` and the `traffic` event derive this from the byte counters in `tailscale status --json`, sampled every 3 seconds while someone is watching. The last 40 samples stay in memory. No IPs or host names are returned.
 - Quick power actions for Mac mini and MacBook Air: **Lock Screen**, **Sleep**, **Restart**, and **Wake-on-LAN** (with confirmation dialog before execution).
 
 ### Module 2: Remote Screen (VNC over WebSocket)
 - View and control **Mac mini** and **MacBook Air** screens in-browser via a WebSocket-to-TCP proxy targeting macOS Screen Sharing (port `5900`).
 - Client uses `@novnc/novnc` (or clean RFB canvas) with scaling/fit modes.
-- **Mobile Touch Trackpad:** Dedicated frosted-glass trackpad surface below the screen on touch devices (single-finger move, tap to click, two-finger tap to right-click, two-finger drag to scroll).
-- **macOS Quick Shortcut Bar:** `⌘`, Spotlight (`⌘Space`), Mission Control, `Esc`, `Tab`, arrow keys, and keyboard toggle.
+- **Watch / Take control:** touch devices start by watching, which sends nothing to the Mac. Taking control is one tap and stays visible.
+- **Touch trackpad:** below the picture (drag to move, tap to click, double tap to double-click or drag, two-finger tap to right-click, two-finger drag to scroll).
+- **Picture:** pinch to zoom, drag to pan, and one tap on *Fit*. These gestures belong to the picture and the pointer gestures to the trackpad, so they never mix.
+- **Keys:** `⌘`, `Esc`, `Tab`, `Space`, arrows, `⌫` and `Return`, live typing with the device's keyboard, and a searchable palette of macOS commands. All need control.
+- **Landscape:** the picture takes the full height, with the controls at the sides.
+- **Clipboard:** *Send to Mac* and *Get from Mac* for the Mac on screen, with private items left out by default.
 
 ### Module 3: Browser Terminal (SSH/PTY over WebSocket)
 - Interactive `xterm.js` terminal connected via WebSocket to local PTY (Mac mini) or SSH (MacBook Air).
@@ -42,7 +48,7 @@
 
 ### Module 4: Files & Shared Clipboard
 - **File Browser:** Browse, preview (text/code/images/PDF), upload, and download files on Mac mini (and MacBook Air when reachable), jailed strictly to configured safe roots (default `$HOME`) with path-traversal protection.
-- **Shared Clipboard:** Instant in-memory shared clipboard synced across all 4 devices over WebSocket — paste text/links/snippets from iPhone and copy on Mac mini (and vice versa), with optional sync to macOS `pbcopy`/`pbpaste` on the Mac mini.
+- **Shared Clipboard:** Instant in-memory shared clipboard synced across all 4 devices over WebSocket — paste text/links/snippets from iPhone and copy on Mac mini (and vice versa), with optional sync to macOS `pbcopy`/`pbpaste` on the Mac mini, remembered in the local settings.
 
 ### Module 5: T3 Code & Coding Agents Monitor
 - Live panel inspecting active **T3 Code**, **Codex**, **Claude**, **Antigravity**, and coding agent processes/sessions running on the Mac mini.
@@ -53,19 +59,29 @@
 ### Module 6: Services
 - `GET /api/services` lists the HTTPS routes of `tailscale serve` and the development ports (3000–9999) that programs listen on, without the parts of macOS. Served ports open from any device; the others show their local address.
 
-## 4. Planned Directory Structure
+## 4. Directory Structure
 ```
 fleet/
-├── shared/
-│   ├── types.ts          # Shared TypeScript interfaces for API & WebSockets
-│   └── security.ts       # Tailscale CIDR/loopback IP guard, path jail, parser
-├── server/               # Node.js + TypeScript backend (HTTP + WS proxies)
-├── client/               # Vite + React + TypeScript + Tailwind PWA frontend
-├── ops/                  # macOS launchd plist (com.fleet.dashboard.plist), Tailscale Serve HTTPS helper
-├── tests/                # Security, parser, and API integration tests
-├── SPEC.md
-├── AGENTS.md
-└── README.md
+├── shared/types.ts       # API and WebSocket contract, used by both sides
+├── server/
+│   ├── index.ts          # Entry: listeners, signals
+│   ├── app.ts            # Puts guard, routes and sockets together
+│   ├── pty_bridge.py     # Pseudo-terminal for the browser terminal
+│   ├── http/             # Request guard, body and response helpers, static files
+│   ├── routes/           # JSON API and WebSocket routes per area
+│   ├── collectors/       # Telemetry, agents, T3 Code, services, traffic, tmux
+│   ├── services/         # Files, clipboard, power, wake, terminal, screen, live events
+│   ├── security/         # IP rules, path jail
+│   ├── tailscale/        # CLI, status and serve parsing, device state
+│   └── lib/              # Configuration, settings, processes, SSH, errors
+├── client/src/
+│   ├── features/         # overview, traffic, services, remote-screen, terminal, files, agents
+│   ├── components/       # Shared interface parts
+│   ├── hooks/            # Data, connections, gestures, keyboard
+│   ├── lib/              # API client, formatting, key codes
+│   └── styles/           # Tokens, base and one style sheet per area
+├── ops/                  # LaunchAgent, Tailscale Serve helper, security checklist
+└── tests/                # Unit, API and script tests
 ```
 
 ## 5. Security & Networking

@@ -1,0 +1,32 @@
+.grid details {
+  padding-top: 0;
+  margin: 10px 0 -8px;
+}
+.thread-open {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 5px;
+}
+.thread-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thread-info {
+  text-align: right;
+}
+.thread-info .waiting::before {
+  background: var(--warm);
+}
+.thread-info .failed::before {
+  background: #c65350;
+}
+.thread-info .idle::before {
+  background: var(--sub);
+}
+.folder-link {
+  padding-inline: 4px;
+  width: fit-content;
+}

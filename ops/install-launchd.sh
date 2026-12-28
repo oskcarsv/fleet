@@ -122,7 +122,7 @@ render_plist() {
 copy_settings() {
   local plist="$1"
   local name
-  for name in FLEET_PORT FLEET_HOST FLEET_FILES_ROOT FLEET_AIR_SSH_USER FLEET_AIR_MAC FLEET_T3_HOME FLEET_T3_URL; do
+  for name in FLEET_PORT FLEET_HOST FLEET_FILES_ROOT FLEET_AIR_SSH_USER FLEET_AIR_MAC FLEET_CONFIG FLEET_T3_HOME FLEET_T3_URL; do
     if [ -n "${!name:-}" ]; then
       plutil -replace "EnvironmentVariables.${name}" -string "${!name}" "${plist}"
     fi

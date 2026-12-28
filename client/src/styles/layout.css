@@ -1,0 +1,163 @@
+#root {
+  position: fixed;
+  top: var(--top, 0);
+  width: 100%;
+  height: var(--height, 100dvh);
+  display: flex;
+}
+nav {
+  width: 208px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 28px 14px 18px;
+  border-right: 1px solid var(--line);
+  flex: none;
+}
+nav strong {
+  font-size: 19px;
+  padding: 0 12px 24px;
+  letter-spacing: -0.025em;
+}
+nav a {
+  padding: 0 15px;
+  gap: 12px;
+  min-height: 48px;
+  border-radius: 12px;
+  color: var(--sub);
+  font-weight: 550;
+}
+footer {
+  margin-top: auto;
+  padding: 14px 10px 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+main {
+  flex: 1;
+  overflow: auto;
+  padding: calc(30px + env(safe-area-inset-top)) 3.5vw 38px;
+}
+.content {
+  max-width: 1100px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.session .content {
+  height: 100%;
+  gap: 8px;
+}
+@media (max-width: 1100px) {
+  nav {
+    width: 178px;
+  }
+}
+@media (max-width: 749px) {
+  .content {
+    gap: 10px;
+  }
+}
+.content > header:first-child {
+  min-height: 44px;
+}
+nav a[aria-current] {
+  color: var(--ink);
+  background: var(--active);
+}
+.theme {
+  position: relative;
+  min-width: 30px;
+  min-height: 30px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  opacity: 0.55;
+  transition: opacity 120ms ease-out;
+}
+.theme::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.theme:hover,
+.theme:focus-visible {
+  opacity: 1;
+  background: none;
+}
+.theme svg:not(.hardware) {
+  stroke-width: 1.5;
+  width: 17px;
+  height: 17px;
+}
+@media (min-width: 960px) {
+  header > .theme {
+    display: none;
+  }
+}
+@media (max-width: 959px) {
+  nav {
+    background: var(--solid);
+    border: 1px solid var(--line);
+    box-shadow: 0 3px 14px #0001;
+    position: absolute;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(94%, 490px);
+    margin: 0;
+    padding: 5px;
+    flex-direction: row;
+    gap: 0;
+    z-index: 5;
+    border-radius: 19px;
+  }
+  nav strong,
+  footer {
+    display: none;
+  }
+  nav a {
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    justify-content: center;
+    font-size: 11px;
+    min-height: 54px;
+    padding: 0;
+    border-radius: 12px;
+  }
+  main {
+    padding: calc(12px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+      calc(90px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+  .theme {
+    margin: 0 7px;
+  }
+}
+@supports ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
+  @media (max-width: 959px) and (prefers-reduced-transparency: no-preference) {
+    nav {
+      background: color-mix(in srgb, var(--solid) 90%, transparent);
+      -webkit-backdrop-filter: blur(20px);
+      backdrop-filter: blur(20px);
+    }
+  }
+}
+
+/* Screen and Terminal use the whole height, and make room for the on-screen keyboard. */
+@media (max-width: 749px) {
+  main.session {
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+  }
+}
+.typing #root:has(.session) nav,
+.typing .session .content > header:first-child {
+  display: none;
+}
+.typing main.session {
+  padding-block: max(4px, env(safe-area-inset-top)) 4px;
+}
