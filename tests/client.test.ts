@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { describeProcess, linkProcesses } from "../client/src/lib/agents.ts";
+import { describeProcess, linkProcesses, providerNames } from "../client/src/lib/agents.ts";
 import { hasVisibleShape } from "../client/src/lib/cursor.ts";
 import { deviceKind, pickDevice } from "../client/src/lib/devices.ts";
+import { marks } from "../client/src/features/agents/provider-marks.ts";
 import { staleKeys } from "../client/src/lib/held-keys.ts";
 import { createKeyboardCapture } from "../client/src/lib/keyboard-capture.ts";
 import { parseHash } from "../client/src/lib/route.ts";
@@ -163,6 +164,12 @@ describe("terminal sessions", () => {
 });
 
 describe("agents", () => {
+  test("have a logo from the licensed set, except where it has none", () => {
+    const without = Object.keys(providerNames).filter((name) => !marks[name as keyof typeof marks]);
+    assert.deepEqual(without, ["t3", "other"]);
+    for (const mark of Object.values(marks)) assert.match(mark.path, /^M[\d\s.,a-z-]+$/i);
+  });
+
   test("links a thread to its process only by the conversation", () => {
     const threads = [{ id: "t1", conversation: "c1" }, { id: "t2" }, { id: "t3", conversation: "c3" }];
     const agents = [{ id: "p1", conversation: "c1" }, { id: "p2" }];

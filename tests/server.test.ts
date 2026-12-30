@@ -103,6 +103,48 @@ async function rejected(path: string, headers: Record<string, string>): Promise<
 
 const tmux = (...args: string[]) => spawnSync("tmux", args, { encoding: "utf8" });
 
+describe("app icons", () => {
+  const icon = (id: string, headers: Record<string, string> = {}) =>
+    fetch(`${origin}/api/app-icon/${id}`, { headers });
+
+  test("serves the icon of an installed app, once per version", async () => {
+    const response = await icon("com.apple.Terminal"); // Comes with macOS.
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/png");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("cache-control"), "private, max-age=3600");
+    const png = Buffer.from(await response.arrayBuffer());
+    assert.equal(png.toString("latin1", 1, 4), "PNG");
+    const etag = response.headers.get("etag")!;
+    for (const tags of [etag, `W/${etag}`, `"older", ${etag}`]) {
+      const again = await icon("com.apple.Terminal", { "If-None-Match": tags });
+      assert.equal(again.status, 304, tags);
+      assert.equal((await again.arrayBuffer()).byteLength, 0);
+    }
+    assert.equal((await icon("com.apple.Terminal", { "If-None-Match": '"older"' })).status, 200);
+  });
+
+  test("knows only the listed apps", async () => {
+    for (const id of [
+      "com.apple.finder",
+      "com.apple.terminal",
+      "..%2F..%2FApplications%2FSafari",
+      "com.apple.Terminal'%20%7C%7C%20kMDItemFSName%20%3D%3D%20'*",
+      "$(id)",
+      "__proto__",
+    ])
+      assert.equal((await icon(id)).status, 404, id);
+    assert.equal((await fetch(`${origin}/api/app-icon/com.apple.Terminal`, { method: "POST" })).status, 403);
+  });
+
+  test("stands behind the request guard", async () => {
+    const path = "/api/app-icon/com.apple.Terminal";
+    assert.equal((await raw(path, { Host: "evil.example" })).status, 403);
+    assert.equal((await raw(path, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+    assert.equal((await raw(path, { "X-Forwarded-For": "203.0.113.9" })).status, 403);
+  });
+});
+
 describe("tmux sessions", () => {
   const kill = async (body: unknown) => {
     const response = await fetch(`${origin}/api/tmux/kill`, {

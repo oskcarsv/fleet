@@ -68,12 +68,14 @@ export type AgentHealth = "active" | "idle" | "stalled";
 
 /** An agent, or the maker of the model that it runs. */
 export type AgentProvider =
-  "t3" | "claude" | "codex" | "gemini" | "grok" | "cursor" | "antigravity" | "other";
+  "t3" | "claude" | "codex" | "gemini" | "grok" | "cursor" | "copilot" | "antigravity" | "opencode" | "other";
 
 export interface CodingAgentSession {
   id: string;
   name: string;
   provider: AgentProvider;
+  /** Bundle identifier of the app it belongs to, for /api/app-icon. Absent for command line agents. */
+  bundleId?: string;
   pid: number | null;
   project?: string;
   /** Absolute project folder, present only when the terminal may open it. */
@@ -200,6 +202,8 @@ export interface MacClipboard {
  * GET  /api/traffic                                 -> TrafficState
  * GET  /api/agents                                  -> CodingAgentSession[]
  * GET  /api/t3                                      -> T3State
+ * GET  /api/app-icon/:bundleId                      -> image/png
+ *      (only apps that Fleet knows, installed on the host)
  * GET  /api/services                                -> LocalService[]
  *
  * WebSockets (same origin):

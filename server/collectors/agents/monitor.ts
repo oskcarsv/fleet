@@ -59,6 +59,7 @@ export class AgentMonitor {
         id,
         name: agent.name,
         provider: agent.provider,
+        ...(agent.bundleId && { bundleId: agent.bundleId }),
         pid: root.pid,
         ...(inProject && { project: directory.replace(homedir(), "~") }),
         ...(directory && folders.has(directory) && { folder: folders.get(directory)! }),

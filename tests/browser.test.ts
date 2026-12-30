@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { CodingAgentSession } from "../shared/types.ts";
 import { findBrowser, openPage, type Page } from "./support/browser.ts";
 import { serveFakeFleet } from "./support/fake-fleet.ts";
 
@@ -88,7 +89,26 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
       encoding: "utf8",
     });
     assert.equal(build.status, 0, build.stderr);
-    fleet = await serveFakeFleet(out);
+    const agent = {
+      cpuPercent: 0,
+      memMb: 1,
+      uptimeSeconds: 1,
+      health: "active",
+      command: "x",
+      pid: 1,
+    } as const;
+    const agents: CodingAgentSession[] = [
+      { ...agent, id: "1", name: "T3 Code server", provider: "t3", bundleId: "installed" },
+      { ...agent, id: "2", name: "Antigravity app", provider: "antigravity", bundleId: "missing" },
+      { ...agent, id: "3", name: "T3 Code app", provider: "t3", bundleId: "missing" },
+      { ...agent, id: "4", name: "Claude Code", provider: "claude" },
+    ];
+    fleet = await serveFakeFleet(out, [{ type: "agents", agents }], {
+      appIcon: async (id) => {
+        if (id !== "installed") throw new Error("Not installed");
+        return readFile(join(client, "public/fleet-192.png"));
+      },
+    });
     ({ page, close } = await openPage(browser!));
     await page.send("Page.navigate", { url: fleet.url + "#screen" });
     await signIn("Connect");
@@ -318,6 +338,18 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await page.run(`localStorage.fleetDevice = "gone"`);
     await page.send("Page.reload");
     await page.until(`document.querySelector("header .device-menu")?.textContent === "Mac mini"`);
+  });
+
+  test("shows the app's icon, else the logo, else a plain sign", async () => {
+    await page.click("Agents");
+    const icons = `[...document.querySelectorAll(".work-row .provider")].map((e) => {
+      const image = e.querySelector("img");
+      if (image) return image.naturalWidth > 0 ? "app" : "loading";
+      return e.querySelector("svg[fill=none]") ? "sign" : "logo";
+    })`;
+    await page.until(`document.querySelector(".work-row") && !${icons}.includes("loading")`);
+    assert.deepEqual(await page.run(icons), ["app", "logo", "sign", "logo"]);
+    await page.click("Terminal");
   });
 
   test("kills a session only after a confirmation, and names new ones", async () => {

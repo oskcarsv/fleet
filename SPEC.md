@@ -60,7 +60,9 @@
 
 ### Module 5: T3 Code & Coding Agents Monitor
 - Live panel inspecting active **T3 Code**, **Codex**, **Claude**, **Antigravity**, and coding agent processes/sessions running on the Mac mini.
-- Threads and processes are listed as running first and idle below, with a neutral icon for the maker of the model or the agent. Each process says in one line what it is for.
+- Threads and processes are listed as running first and idle below, with the logo of the model's maker or the agent. Logos are vendored from LobeHub Icons (MIT, see NOTICE.md).
+- Apps show their own icon. `GET /api/app-icon/:bundleId` accepts a fixed list of bundle identifiers, finds the app in the app folders, converts its `.icns` with `sips` and keeps the PNG in memory for an hour. Without an icon the interface falls back to the logo, then to a plain sign.
+- Each process says in one line what it is for.
 - A thread is linked to its process only when the conversation id that T3 Code stored is on the command line of exactly one process. Nothing is guessed from folders.
 - Shows agent/process name, working directory or project, CPU/memory, uptime, and an **Active / Idle / Possibly Stalled** indicator so you can check from iPhone if a coding agent is still making progress or got stuck.
 - **Open T3 Code** links to the address found in `tailscale serve status --json`. Active and recent T3 Code threads come from its local database, opened read-only; without it the list is empty.

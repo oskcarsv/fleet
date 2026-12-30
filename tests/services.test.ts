@@ -146,6 +146,11 @@ describe("T3 Code", () => {
     assert.equal(identifyThread("antigravity", "gemini-4").provider, "gemini");
     assert.equal(identifyThread("codex", "gpt-6").provider, "codex");
     assert.equal(identifyThread("cursor", "auto").provider, "cursor");
+    assert.deepEqual(identifyThread("githubCopilot", "auto"), {
+      provider: "copilot",
+      agent: "GitHub Copilot",
+      model: "auto",
+    });
     assert.deepEqual(identifyThread("mine", null), { provider: "other", agent: "mine" });
     assert.deepEqual(identifyThread(null, null), { provider: "other" });
   });

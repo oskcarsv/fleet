@@ -6,16 +6,25 @@ export interface AgentKind {
   name: string;
   /** A desktop app or server, as opposed to an agent in a terminal. */
   app: boolean;
+  /** Bundle identifier of the app that it is or belongs to. */
+  bundleId?: string;
 }
+
+const APPS: Record<string, Pick<AgentKind, "provider"> & { bundleId: string }> = {
+  "T3 Code": { provider: "t3", bundleId: "com.t3tools.t3code" },
+  Claude: { provider: "claude", bundleId: "com.anthropic.claudefordesktop" },
+  Codex: { provider: "codex", bundleId: "com.openai.codex" },
+  Antigravity: { provider: "antigravity", bundleId: "com.google.antigravity" },
+  Cursor: { provider: "cursor", bundleId: "com.todesktop.230313mzl4w4u92" },
+};
 
 export function identifyAgent(command: string): AgentKind | null {
   // App bundle paths contain spaces, so match them before splitting arguments.
-  const app = /^\/.*?\/(T3 Code[^/]*|Claude|Codex|Antigravity)\.app\/Contents\/MacOS\/[^/]+$/.exec(
+  const app = /^\/.*?\/(T3 Code[^/]*|Claude|Codex|Antigravity|Cursor)\.app\/Contents\/MacOS\/[^/]+$/.exec(
     command.replace(/ --?\w.*$/, ""),
   )?.[1];
   if (app) {
-    const provider = app.startsWith("T3") ? "t3" : (app.toLowerCase() as AgentKind["provider"]);
-    return { provider, name: `${app} app`, app: true };
+    return { ...APPS[app.startsWith("T3 Code") ? "T3 Code" : app]!, name: `${app} app`, app: true };
   }
   const words = command.split(/\s+/);
   let program = basename(words[0] ?? "");
@@ -27,7 +36,7 @@ export function identifyAgent(command: string): AgentKind | null {
   }
   switch (program) {
     case "t3":
-      return { provider: "t3", name: "T3 Code server", app: true };
+      return { provider: "t3", name: "T3 Code server", app: true, bundleId: APPS["T3 Code"]!.bundleId };
     case "claude":
       return { provider: "claude", name: "Claude Code", app: false };
     case "codex":
@@ -42,7 +51,9 @@ export function identifyAgent(command: string): AgentKind | null {
     case "cursor-agent":
       return { provider: "cursor", name: "Cursor Agent", app: false };
     case "opencode":
-      return { provider: "other", name: "OpenCode", app: false };
+      return { provider: "opencode", name: "OpenCode", app: false };
+    case "copilot":
+      return { provider: "copilot", name: "GitHub Copilot CLI", app: false };
     case "aider":
       return { provider: "other", name: "Aider", app: false };
     default:

@@ -27,7 +27,11 @@ const device = (id: FleetDevice["id"], name: string, more: Partial<FleetDevice> 
 const mac = { os: "macOS", supportsVnc: true, supportsTerminal: true } as const;
 
 /** Serves a built client with made-up data. It touches nothing on this computer. */
-export async function serveFakeFleet(client: string, events: ServerEvent[] = []) {
+export async function serveFakeFleet(
+  client: string,
+  events: ServerEvent[] = [],
+  options: { appIcon?: (bundleId: string) => Promise<Buffer> } = {},
+) {
   const screen = new FakeMac();
   const sessions: TmuxSession[] = [
     { name: "build", windows: 2, attached: false, createdAt: "2026-01-01T00:00:00Z" },
@@ -41,6 +45,12 @@ export async function serveFakeFleet(client: string, events: ServerEvent[] = [])
       let body = "";
       for await (const chunk of req) body += chunk;
       requests.push(req.url! + (body && " " + body));
+      if (path.startsWith("/api/app-icon/")) {
+        const icon = await options.appIcon?.(path.split("/").at(-1)!).catch(() => null);
+        if (icon) res.setHeader("Content-Type", "image/png").end(icon);
+        else res.writeHead(404).end();
+        return;
+      }
       if (path === "/api/tmux/kill") sessions.shift();
       const answers: Record<string, unknown> = {
         "/api/tmux": sessions,

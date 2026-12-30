@@ -18,7 +18,7 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
 - **Screen:** see and control a Mac from a phone. A trackpad with the usual gestures, live typing, Mac shortcuts, pinch to zoom, and a clipboard that respects private items. From a computer, **Capture keyboard** also sends browser shortcuts such as ⌘W, see [below](#keyboard-shortcuts-on-the-remote-screen).
 - **Terminal:** a shell on either Mac, and `tmux` sessions that keep running after you close Fleet. With the keys that a touch keyboard lacks.
 - **Files:** browse, preview, upload and download on both Macs, plus a clipboard shared by all devices.
-- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, with the model of each thread, what each process is for, and which process runs which thread. The icons are neutral signs drawn for Fleet, not logos.
+- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, with the model of each thread, what each process is for, and which process runs which thread. Providers show their logo, and apps the icon of the one installed on the Mac.
 
 ## Architecture
 
@@ -133,4 +133,4 @@ Read [ops/SECURITY_CHECKLIST.md](./ops/SECURITY_CHECKLIST.md) before you install
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE). The provider logos come from [LobeHub Icons](https://github.com/lobehub/lobe-icons), also MIT, and are trademarks of their owners: see [NOTICE.md](./NOTICE.md). App icons are not included. Fleet reads them from the apps on your Mac.

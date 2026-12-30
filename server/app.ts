@@ -14,12 +14,14 @@ import { sendError, sendJson, setSecurityHeaders } from "./http/respond.ts";
 import { sendStatic } from "./http/static.ts";
 import { config } from "./lib/config.ts";
 import { HttpError } from "./lib/errors.ts";
+import { appIconRoutes } from "./routes/app-icons.ts";
 import { clipboardRoutes } from "./routes/clipboard.ts";
 import { deviceRoutes } from "./routes/devices.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { createRouter } from "./routes/router.ts";
 import { socketRoutes } from "./routes/sockets.ts";
 import { workRoutes } from "./routes/work.ts";
+import { AppIcons } from "./services/app-icons.ts";
 import { EventHub } from "./services/event-hub.ts";
 import { macPasteboard, type Pasteboard } from "./services/pasteboard.ts";
 import { Network } from "./tailscale/network.ts";
@@ -50,6 +52,7 @@ export function createApp(options: AppOptions = {}): FleetApp {
   const findRoute = createRouter(
     deviceRoutes(network, live),
     workRoutes(network, live),
+    appIconRoutes(new AppIcons()),
     fileRoutes(network),
     clipboardRoutes(network, hub.clipboard, pasteboard),
   );

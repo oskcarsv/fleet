@@ -25,7 +25,7 @@ export function ProcessRow({ agent, host, thread }: Props) {
   const [shown, setShown] = useState(false);
   return (
     <div className="compact-row work-row" id={processElement(agent.id)} tabIndex={-1}>
-      <ProviderIcon provider={agent.provider} />
+      <ProviderIcon provider={agent.provider} bundleId={agent.bundleId} />
       <div className="grow">
         <strong>{agent.name}</strong>
         <small>{describeProcess(agent.name)}</small>

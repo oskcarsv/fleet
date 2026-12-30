@@ -7,7 +7,9 @@ export const providerNames: Record<AgentProvider, string> = {
   gemini: "Gemini",
   grok: "Grok",
   cursor: "Cursor",
+  copilot: "GitHub Copilot",
   antigravity: "Antigravity",
+  opencode: "OpenCode",
   other: "Other",
 };
 
@@ -24,6 +26,8 @@ const descriptions: [RegExp, string][] = [
   [/^Gemini CLI$/, "Google’s coding agent for the terminal."],
   [/^Antigravity$/, "Google’s coding agent, without its window."],
   [/^Grok$/, "xAI’s coding agent."],
+  [/^GitHub Copilot CLI$/, "GitHub’s coding agent for the terminal."],
+  [/^OpenCode$/, "Open-source coding agent for the terminal."],
   [/^Cursor Agent$/, "Cursor’s coding agent, without the editor."],
 ];
 

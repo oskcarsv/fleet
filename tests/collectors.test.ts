@@ -21,6 +21,19 @@ describe("agents", () => {
       identifyAgent("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")?.provider,
       "t3",
     );
+    const bundle = (command: string) => identifyAgent(command)?.bundleId;
+    assert.equal(
+      bundle("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"),
+      "com.t3tools.t3code",
+    );
+    assert.equal(
+      bundle("/Applications/Antigravity.app/Contents/MacOS/Antigravity"),
+      "com.google.antigravity",
+    );
+    assert.equal(identifyAgent("/Applications/Cursor.app/Contents/MacOS/Cursor")?.name, "Cursor app");
+    assert.equal(bundle("/opt/bin/t3 serve"), "com.t3tools.t3code");
+    assert.equal(bundle("claude --verbose"), undefined);
+    assert.equal(identifyAgent("/opt/bin/copilot")?.provider, "copilot");
     assert.equal(identifyAgent("/bin/zsh -c echo claude"), null);
     assert.equal(identifyAgent("vim codex.md"), null);
   });

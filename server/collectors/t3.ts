@@ -94,7 +94,8 @@ const AGENTS: Record<string, { name: string; provider: AgentProvider }> = {
   cursor: { name: "Cursor", provider: "cursor" },
   grok: { name: "Grok", provider: "grok" },
   antigravity: { name: "Antigravity", provider: "antigravity" },
-  opencode: { name: "OpenCode", provider: "other" },
+  opencode: { name: "OpenCode", provider: "opencode" },
+  githubCopilot: { name: "GitHub Copilot", provider: "copilot" },
 };
 
 const MODELS: [RegExp, AgentProvider][] = [

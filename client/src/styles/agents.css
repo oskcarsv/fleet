@@ -18,12 +18,19 @@
   flex: 1 1 0;
 }
 .work-row > .provider {
-  display: flex;
+  display: grid;
+  place-items: center;
   align-self: flex-start;
-  padding-top: 1px;
+  width: 24px;
+  height: 24px;
+  margin-top: -1px;
+}
+.provider img {
+  width: 24px;
+  height: 24px;
 }
 .idle .provider {
-  color: var(--sub);
+  opacity: 0.6;
 }
 .work-row > :is(button, .button) {
   color: var(--sub);
