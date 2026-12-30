@@ -14,7 +14,7 @@ process.env.FLEET_FILES_ROOT = root;
 process.env.FLEET_T3_HOME = join(base, "t3");
 const { isSystemProgram, mergeServices, parseListeners } =
   await import("../server/collectors/local-services.ts");
-const { findT3Url, readT3, readThreads, threadStatus, threadUrl } =
+const { findT3Url, identifyThread, readConversations, readT3, readThreads, threadStatus, threadUrl } =
   await import("../server/collectors/t3.ts");
 const { parseServeStatus } = await import("../server/tailscale/serve.ts");
 
@@ -136,12 +136,27 @@ describe("T3 Code", () => {
     assert.equal(threadStatus(null, false), "idle");
   });
 
+  test("tells who runs a thread by its model, then by its agent", () => {
+    assert.deepEqual(identifyThread("claudeAgent", "claude-opus-5-5"), {
+      provider: "claude",
+      agent: "Claude Code",
+      model: "claude-opus-5-5",
+    });
+    assert.equal(identifyThread("cursor", "grok-4.7").provider, "grok");
+    assert.equal(identifyThread("antigravity", "gemini-4").provider, "gemini");
+    assert.equal(identifyThread("codex", "gpt-6").provider, "codex");
+    assert.equal(identifyThread("cursor", "auto").provider, "cursor");
+    assert.deepEqual(identifyThread("mine", null), { provider: "other", agent: "mine" });
+    assert.deepEqual(identifyThread(null, null), { provider: "other" });
+  });
+
   test("has no threads without a usable database", async () => {
     assert.deepEqual(readThreads(join(data, "missing.sqlite")), []);
     await writeFile(join(base, "broken.sqlite"), "not a database");
     assert.deepEqual(readThreads(join(base, "broken.sqlite")), []);
     new DatabaseSync(join(base, "other.sqlite")).close();
     assert.deepEqual(readThreads(join(base, "other.sqlite")), []);
+    assert.equal(readConversations(join(base, "other.sqlite")).size, 0);
     assert.deepEqual((await readT3(null)).threads, []);
   });
 
@@ -156,10 +171,16 @@ describe("T3 Code", () => {
       INSERT INTO orchestration_v2_projection_runs VALUES ('live', 1, 'failed'), ('live', 2, 'running');
       INSERT INTO orchestration_v2_projection_threads VALUES
         ('new', 'out', 'Newest', '2026-01-03', NULL, NULL, '{}'),
-        ('live', 'app', 'Working', '2026-01-01', NULL, NULL, '{"branch":"main"}'),
+        ('live', 'app', 'Working', '2026-01-01', NULL, NULL, '{"branch":"main",
+          "modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"},"activeProviderThreadId":"p1"}'),
         ('child', 'app', 'Child', '2026-01-04', NULL, NULL, '{"lineage":{"relationshipToParent":"subagent"}}'),
         ('gone', 'app', 'Deleted', '2026-01-04', NULL, '2026-01-04', '{}'),
         ('old', 'app', 'Archived', '2026-01-04', '2026-01-04', NULL, '{}');`);
+    assert.equal(readThreads(join(data, "statev2.sqlite")).length, 2); // Works without the next table.
+    db.exec(`
+      CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT, payload_json TEXT);
+      INSERT INTO orchestration_v2_projection_provider_threads VALUES
+        ('p1', '{"nativeThreadRef":{"nativeId":"conversation-1","strength":"strong"}}');`);
     db.prepare("INSERT INTO projection_projects VALUES ('app', 'App', ?), ('out', 'Outside', ?)").run(
       join(root, "app"),
       base,
@@ -175,6 +196,10 @@ describe("T3 Code", () => {
         title: "Working",
         project: "App",
         status: "running",
+        agent: "Claude Code",
+        model: "claude-opus-5-5",
+        provider: "claude",
+        conversation: "conversation-1",
         lastActiveAt: "2026-01-01",
         branch: "main",
         folder: join(root, "app"),
@@ -185,6 +210,7 @@ describe("T3 Code", () => {
         title: "Newest",
         project: "Outside",
         status: "idle",
+        provider: "other",
         lastActiveAt: "2026-01-03",
         url: `${url}/env-1/new`,
       },

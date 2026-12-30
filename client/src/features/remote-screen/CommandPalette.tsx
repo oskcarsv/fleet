@@ -15,10 +15,12 @@ interface Props {
   /** Modifiers that stay down until they are tapped again. */
   held: number[];
   toggle: (modifier: number) => void;
+  /** Ready to type in. Not on touch devices, where it would open the keyboard. */
+  focused: boolean;
 }
 
 /** Every macOS command, searchable. Modifiers and arrows show while not searching. */
-export function CommandPalette({ remote, held, toggle }: Props) {
+export function CommandPalette({ remote, held, toggle, focused }: Props) {
   const [query, setQuery] = useState("");
   const searching = !!query.trim();
   const found = searching ? searchCommands(query) : commands;
@@ -35,6 +37,7 @@ export function CommandPalette({ remote, held, toggle }: Props) {
         <Search />
         <input
           type="search"
+          autoFocus={focused}
           aria-label="Search actions"
           placeholder="Search actions"
           autoComplete="off"

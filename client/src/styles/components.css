@@ -72,7 +72,6 @@ dialog img {
 .row {
   flex-wrap: wrap;
 }
-.grid,
 .files,
 .devices {
   display: grid;
@@ -231,4 +230,44 @@ details {
   border-top: 1px solid var(--line);
   padding-top: 8px;
   margin-top: 6px;
+}
+.device-icon {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.device-icon i {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--solid);
+  border-radius: 50%;
+  background: var(--sub);
+}
+.device-icon i.on {
+  background: #159669;
+}
+button.device-menu {
+  gap: 10px;
+  background: var(--solid);
+  border: 1px solid var(--line);
+}
+.device-menu > svg:last-child {
+  width: 15px;
+  color: var(--sub);
+}
+.menu.device-menu button > span {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+.menu.device-menu small {
+  margin-left: auto;
+  padding-left: 14px;
+}
+.only-on p {
+  margin-top: 0;
 }

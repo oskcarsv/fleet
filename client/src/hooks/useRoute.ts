@@ -1,42 +1,52 @@
 import { useEffect, useState } from "react";
-import type { MacId } from "../lib/devices";
+import type { DeviceId } from "../../../shared/types";
+import { parseHash } from "../lib/route";
 
-export const pages = ["Fleet", "Screen", "Terminal", "Files", "Agents"] as const;
-export type Page = (typeof pages)[number];
-
-function decodeFolder(segment?: string): string | undefined {
-  if (!segment) return;
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return undefined;
-  }
-}
-
-/** The address is #page/device, or #terminal/device/folder to start there. */
+/**
+ * The address is #page. A link may add a device, as #page/device, and a folder
+ * for the terminal. The device then becomes the selected one everywhere. Both
+ * leave the address, so that going back does not select it again.
+ */
 export function useRoute() {
-  const [hash, setHash] = useState(location.hash);
+  const [route, setRoute] = useState(() => parseHash(location.hash));
+  const [chosen, setChosen] = useState<string | undefined>(() => route.device ?? localStorage.fleetDevice);
+  const { page, folder } = route;
   useEffect(() => {
     function changed() {
-      setHash(location.hash);
+      const next = parseHash(location.hash);
+      if (next.device) choose(next.device);
+      if (next.device) shorten(next.page);
+      setRoute(next);
+    }
+    function moved() {
+      changed();
       document.querySelector("main")?.scrollTo(0, 0);
     }
-    window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    changed();
+    window.addEventListener("hashchange", moved);
+    return () => window.removeEventListener("hashchange", moved);
   }, []);
-  const [name, id, segment] = hash.slice(1).split("/");
-  const page = pages.find((p) => p.toLowerCase() === name) ?? "Fleet";
-  const device: MacId = id === "macbook-air" ? "macbook-air" : "mac-mini";
-  const folder = page === "Terminal" ? decodeFolder(segment) : undefined;
+  function choose(device: DeviceId) {
+    localStorage.fleetDevice = device;
+    setChosen(device);
+  }
+  function shorten(to: string) {
+    history.replaceState(history.state, "", "#" + to.toLowerCase());
+  }
   /** Leaves the folder without a new entry in the browser's history. */
-  function clearFolder(to: MacId = device) {
-    const next = "#terminal/" + to;
-    history.replaceState(history.state, "", next);
-    setHash(next);
+  function clearFolder() {
+    shorten(page);
+    setRoute({ page });
   }
-  function openDevice(to: MacId) {
-    if (folder) clearFolder(to);
-    else location.hash = page.toLowerCase() + "/" + to;
-  }
-  return { page, device, folder, clearFolder, openDevice };
+  return {
+    page,
+    folder,
+    /** As stored, so it may be a device that Fleet does not know. */
+    chosen,
+    clearFolder,
+    openDevice(device: DeviceId) {
+      choose(device);
+      if (folder) clearFolder();
+    },
+  };
 }

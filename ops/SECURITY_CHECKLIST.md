@@ -84,6 +84,7 @@ Replace tags with your own Tailscale device tags or explicit user/device grants,
 - On both Macs, enable **Screen Sharing** (*System Settings → General → Sharing → Screen Sharing*) and restrict access to your user account.
 - Screen Sharing itself also listens on the local network, protected by the macOS password. Fleet proxies WebSocket `/ws/vnc` to TCP port `5900` over localhost (Mac mini) or Tailscale IP (MacBook Air).
 - Never store VNC passwords in Fleet source files, plists, or environment variables.
+- Fleet asks for the user name and password on every connection and keeps neither. If your browser offers to save the password, decline: Fleet asks it not to fill passwords in, but cannot prevent it from saving them.
 
 ---
 

@@ -47,7 +47,7 @@
     width: 100%;
   }
   .files:not(.clip) > div,
-  .clip > .browser {
+  .clip > :is(.browser, .only-on) {
     display: none;
   }
 }

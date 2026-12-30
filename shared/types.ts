@@ -66,10 +66,14 @@ export interface ClipboardItem {
 
 export type AgentHealth = "active" | "idle" | "stalled";
 
+/** An agent, or the maker of the model that it runs. */
+export type AgentProvider =
+  "t3" | "claude" | "codex" | "gemini" | "grok" | "cursor" | "antigravity" | "other";
+
 export interface CodingAgentSession {
   id: string;
   name: string;
-  provider: "t3" | "codex" | "claude" | "antigravity" | "other";
+  provider: AgentProvider;
   pid: number | null;
   project?: string;
   /** Absolute project folder, present only when the terminal may open it. */
@@ -80,6 +84,8 @@ export interface CodingAgentSession {
   uptimeSeconds: number;
   health: AgentHealth;
   command: string;
+  /** Conversation named on its command line. The T3 thread with the same one runs in this process. */
+  conversation?: string;
 }
 
 export type T3ThreadStatus = "running" | "waiting" | "failed" | "idle";
@@ -90,6 +96,13 @@ export interface T3Thread {
   project: string | null;
   /** waiting: T3 Code needs an answer or approval. */
   status: T3ThreadStatus;
+  /** The agent's name, e.g. "Claude Code", and the model as T3 Code calls it. */
+  agent?: string;
+  model?: string;
+  /** Maker of the model, or else the agent. */
+  provider: AgentProvider;
+  /** The agent's own id for the conversation, see CodingAgentSession. */
+  conversation?: string;
   lastActiveAt: string;
   branch?: string;
   /** Absolute project folder, present only when the terminal may open it. */
@@ -174,6 +187,7 @@ export interface MacClipboard {
  * GET  /api/telemetry/:id                           -> SystemTelemetry
  * POST /api/power              (PowerRequest)       -> PowerResponse
  * GET  /api/tmux?device=ID                          -> TmuxSession[]
+ * POST /api/tmux/kill          (TmuxKillRequest)    -> { ok: true }
  * GET  /api/files?device=ID&path=P                  -> FileListing
  *      (omit path for the root; paths are absolute)
  * GET  /api/files/content?device=ID&path=P[&download=1] -> raw bytes
@@ -219,6 +233,13 @@ export interface PingResponse {
 export interface PowerRequest {
   deviceId: DeviceId;
   action: PowerAction;
+  /** Must be literally true, set only after the user confirms in a dialog. */
+  confirm: true;
+}
+
+export interface TmuxKillRequest {
+  deviceId: DeviceId;
+  session: string;
   /** Must be literally true, set only after the user confirms in a dialog. */
   confirm: true;
 }

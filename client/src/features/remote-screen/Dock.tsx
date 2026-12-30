@@ -74,7 +74,7 @@ export function Dock({ target, input, touch, wake, expanded, toggle }: Props) {
           {expanded ? "Less" : "More"}
         </button>
       </div>
-      {expanded && <CommandPalette remote={remote} held={held} toggle={toggleModifier} />}
+      {expanded && <CommandPalette remote={remote} held={held} toggle={toggleModifier} focused={!touch} />}
     </div>
   );
 }

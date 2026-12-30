@@ -10,13 +10,15 @@ export function Menu({
   label,
   children,
   disabled,
+  className,
 }: {
-  items: Record<string, string>;
+  items: Record<string, ReactNode>;
   value?: string;
   choose: (v: string) => void;
   label: string;
   children?: ReactNode;
   disabled?: boolean;
+  className?: string;
 }) {
   const trigger = useRef<HTMLButtonElement>(null),
     panel = useRef<HTMLDivElement>(null);
@@ -62,6 +64,7 @@ export function Menu({
     <>
       <button
         ref={trigger}
+        className={className}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -77,7 +80,7 @@ export function Menu({
             role="menu"
             aria-label={label}
             ref={panel}
-            className="menu"
+            className={"menu " + (className ?? "")}
             onKeyDown={(e) => {
               const buttons = Array.from(panel.current!.querySelectorAll("button"));
               if (e.key === "Escape" || e.key === "Tab") {

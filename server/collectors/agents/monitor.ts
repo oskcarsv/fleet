@@ -4,7 +4,7 @@ import { run, workingDirectories } from "../../lib/exec.ts";
 import { shareWhilePending } from "../../lib/share.ts";
 import { openableFolder } from "../../security/host-folder.ts";
 import { assess, type History } from "./health.ts";
-import { redactCommand } from "./identify.ts";
+import { conversationId, redactCommand } from "./identify.ts";
 import { groupAgents, parseProcesses } from "./processes.ts";
 
 export class AgentMonitor {
@@ -53,6 +53,7 @@ export class AgentMonitor {
       const { cpuPercent, health, next } = assess(group, known?.[1], now);
       history.set(id, next);
       const directory = directories.get(root.pid);
+      const conversation = conversationId(root.command);
       const inProject = directory && directory !== "/" && directory !== homedir();
       return {
         id,
@@ -67,6 +68,7 @@ export class AgentMonitor {
         uptimeSeconds: Math.round(root.elapsed),
         health,
         command: redactCommand(root.command),
+        ...(conversation && { conversation }),
       };
     });
     this.#history = history;

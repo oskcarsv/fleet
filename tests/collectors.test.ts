@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { assess } from "../server/collectors/agents/health.ts";
-import { identifyAgent, redactCommand } from "../server/collectors/agents/identify.ts";
+import { conversationId, identifyAgent, redactCommand } from "../server/collectors/agents/identify.ts";
 import { groupAgents, parseDuration, parseProcesses } from "../server/collectors/agents/processes.ts";
 import { parseBattery, parseDisk, parseMemoryUsed } from "../server/collectors/telemetry.ts";
 import { parseTmuxSessions } from "../server/collectors/tmux.ts";
@@ -23,6 +23,15 @@ describe("agents", () => {
     );
     assert.equal(identifyAgent("/bin/zsh -c echo claude"), null);
     assert.equal(identifyAgent("vim codex.md"), null);
+  });
+
+  test("reads the conversation from a command line only when it is certain", () => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    assert.equal(conversationId(`claude --verbose --resume=${id} --model x`), id);
+    assert.equal(conversationId(`claude --session-id ${id}`), id);
+    assert.equal(conversationId(`claude --resume ${id} --fork-session`), undefined);
+    assert.equal(conversationId("claude --resume"), undefined);
+    assert.equal(conversationId(`claude -p "about ${id}"`), undefined);
   });
 
   test("folds helpers into their agent but keeps nested agents apart", () => {

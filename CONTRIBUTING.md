@@ -21,6 +21,8 @@ npm test
 npm run build
 ```
 
+`tests/browser.test.ts` drives a headless Chromium with a made-up fleet, and is skipped without one. It finds the one that `npx playwright install chromium-headless-shell` downloads, or the program in `FLEET_TEST_BROWSER`.
+
 `npm run format` fixes the formatting. Prettier and the TypeScript compiler are the only linters.
 
 ## Where things go
@@ -30,7 +32,7 @@ npm run build
 | `shared/types.ts` | Every API and WebSocket payload. Change it first; both sides import it |
 | `server/routes/` | One file per area: reads the request, calls a collector or service, returns JSON |
 | `server/collectors/` | Read-only data: telemetry, agents, T3 Code, services, traffic, tmux |
-| `server/services/` | What acts or keeps a connection: files, clipboard, power, terminal, screen, live events |
+| `server/services/` | What acts or keeps a connection: files, clipboard, power, terminal, tmux, screen, live events |
 | `server/security/` | IP rules and the path jail |
 | `server/tailscale/` | The Tailscale command line and its output |
 | `server/http/`, `server/lib/` | Request guard and responses; configuration, processes, SSH, errors |

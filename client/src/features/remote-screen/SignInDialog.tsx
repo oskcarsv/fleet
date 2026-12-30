@@ -25,7 +25,8 @@ export function SignInDialog({ fields, submit, close }: Props) {
             <input
               required
               name={field}
-              autoComplete="off"
+              // Browsers ignore "off" for passwords and would fill in a saved one.
+              autoComplete={field === "password" ? "new-password" : "off"}
               autoCapitalize="off"
               type={field === "password" ? "password" : "text"}
             />

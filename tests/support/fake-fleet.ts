@@ -1,0 +1,90 @@
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join } from "node:path";
+import { WebSocketServer, type WebSocket } from "ws";
+import type { FleetDevice, ServerEvent, TmuxSession } from "../../shared/types.ts";
+import { FakeMac } from "./fake-mac.ts";
+
+const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+const device = (id: FleetDevice["id"], name: string, more: Partial<FleetDevice> = {}): FleetDevice => ({
+  id,
+  name,
+  dnsName: `${id}.example.ts.net`,
+  tailscaleIp: "100.64.0.1",
+  os: "iOS",
+  online: true,
+  isHost: false,
+  lastSeen: null,
+  latencyMs: null,
+  supportsVnc: false,
+  supportsTerminal: false,
+  supportsTelemetry: false,
+  ...more,
+});
+const mac = { os: "macOS", supportsVnc: true, supportsTerminal: true } as const;
+
+/** Serves a built client with made-up data. It touches nothing on this computer. */
+export async function serveFakeFleet(client: string, events: ServerEvent[] = []) {
+  const screen = new FakeMac();
+  const sessions: TmuxSession[] = [
+    { name: "build", windows: 2, attached: false, createdAt: "2026-01-01T00:00:00Z" },
+    { name: "has space", windows: 1, attached: true, createdAt: "2026-01-01T00:00:00Z" },
+  ];
+  /** Paths that the page asked for, with the body if there was one. */
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    const path = req.url!.split("?")[0]!;
+    if (path.startsWith("/api/")) {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      requests.push(req.url! + (body && " " + body));
+      if (path === "/api/tmux/kill") sessions.shift();
+      const answers: Record<string, unknown> = {
+        "/api/tmux": sessions,
+        "/api/services": [],
+        "/api/files": { deviceId: "mac-mini", root: "/", path: "/", parent: null, entries: [] },
+      };
+      const answer = answers[path] ?? { ok: true };
+      res.setHeader("Content-Type", "application/json").end(JSON.stringify(answer));
+      return;
+    }
+    try {
+      const data = await readFile(join(client, path === "/" ? "index.html" : path));
+      if (path === "/sw.js") throw new Error("Tests run without the offline shell");
+      res.setHeader("Content-Type", types[extname(path)] ?? (path === "/" ? "text/html" : "image/svg+xml"));
+      res.end(data);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  const sockets = new WebSocketServer({ server });
+  sockets.on("connection", (socket: WebSocket, req) => {
+    requests.push(req.url!);
+    if (req.url!.startsWith("/ws/vnc")) screen.accept(socket);
+    if (req.url!.startsWith("/ws/events")) {
+      const devices = [
+        device("mac-mini", "Mac mini", { ...mac, isHost: true }),
+        device("macbook-air", "MacBook Air", mac),
+        device("ipad-air", "iPad Air", { online: false }),
+        device("iphone", "iPhone 17 Pro"),
+      ];
+      for (const event of [{ type: "devices", devices } satisfies ServerEvent, ...events])
+        socket.send(JSON.stringify(event));
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
+    screen,
+    requests,
+    async close() {
+      for (const socket of sockets.clients) socket.terminate();
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}

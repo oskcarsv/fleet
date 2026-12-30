@@ -38,6 +38,7 @@ footer {
 }
 main {
   flex: 1;
+  scrollbar-gutter: stable;
   overflow: auto;
   padding: calc(30px + env(safe-area-inset-top)) 3.5vw 38px;
 }
@@ -64,6 +65,10 @@ main {
 }
 .content > header:first-child {
   min-height: 44px;
+}
+/* The device name gives way first. */
+.content > header:first-child h1 {
+  flex: 1 0 auto;
 }
 nav a[aria-current] {
   color: var(--ink);

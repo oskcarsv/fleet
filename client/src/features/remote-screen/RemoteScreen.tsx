@@ -1,11 +1,13 @@
 import "../../styles/remote-screen.css";
 import "../../styles/remote-controls.css";
 import "../../styles/remote-landscape.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Segment } from "../../components/Segment";
 import { useDisplay } from "../../hooks/useDisplay";
+import { useKeyboardCapture } from "../../hooks/useKeyboardCapture";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { focusCanvas, useRemoteSession } from "../../hooks/useRemoteSession";
+import { useUnloadGuard } from "../../hooks/useUnloadGuard";
 import { macNames, type MacId } from "../../lib/devices";
 import { ConnectPanel } from "./ConnectPanel";
 import { Dock } from "./Dock";
@@ -45,6 +47,10 @@ export default function RemoteScreen({ device, syncing }: Props) {
   const { client, connected, disconnect } = session;
   const { stage, scale, zoom, nudge } = useDisplay(host, connected, pointer === "Direct Touch" && !view);
   const side = connected && landscape;
+  /** A computer's own keyboard goes to the Mac. */
+  const typing = connected && !view && !touch;
+  const { captured, start: capture, stop: release } = useKeyboardCapture(typing);
+  useUnloadGuard(typing);
   const name = macNames[device];
 
   useEffect(() => {
@@ -55,6 +61,17 @@ export default function RemoteScreen({ device, syncing }: Props) {
     setClipboard(false);
     setView(touch);
   }, [connected, touch]);
+
+  useEffect(() => {
+    setFull(captured);
+    setControls(!captured);
+    if (captured) setExpanded(false);
+  }, [captured]);
+
+  // Only the focused picture receives keys. Closing a panel gives them back to it.
+  useEffect(() => {
+    if (typing && !expanded && !clipboard) focus();
+  }, [typing, expanded, clipboard, captured]);
 
   if (!isSecureContext)
     return (
@@ -68,6 +85,11 @@ export default function RemoteScreen({ device, syncing }: Props) {
     if (touch) keyboard.current?.focus({ preventScroll: true });
     else if (client.current) focusCanvas(client.current);
   }
+  function hover(e: PointerEvent) {
+    const active = document.activeElement;
+    const busy = active?.matches("input,textarea,select") || document.querySelector("dialog[open],.menu");
+    if (typing && !expanded && e.pointerType === "mouse" && !busy && !host.current?.contains(active)) focus();
+  }
   const layout = side ? " side" : full ? " full" : "";
   return (
     <div
@@ -79,7 +101,11 @@ export default function RemoteScreen({ device, syncing }: Props) {
         if (connected && isControl(e.target) && !isField(e.target)) e.preventDefault();
       }}
       className={
-        "remote" + layout + (controls ? " showing" : "") + (connected && !view ? " controlling" : "")
+        "remote" +
+        layout +
+        (controls ? " showing" : "") +
+        (connected && !view ? " controlling" : "") +
+        (captured ? " captured" : "")
       }
     >
       {!connected && (
@@ -88,10 +114,8 @@ export default function RemoteScreen({ device, syncing }: Props) {
           touch={touch}
           status={session.status}
           connecting={session.connecting}
-          remembered={session.remembered}
           connect={session.connect}
           cancel={disconnect}
-          forget={session.forget}
         />
       )}
       {connected && (
@@ -102,6 +126,8 @@ export default function RemoteScreen({ device, syncing }: Props) {
             setView(!view);
             setExpanded(false);
           }}
+          captured={captured}
+          toggleCapture={typing ? (captured ? release : capture) : undefined}
           openClipboard={() => setClipboard(true)}
           disconnect={disconnect}
           enterFullscreen={
@@ -114,7 +140,7 @@ export default function RemoteScreen({ device, syncing }: Props) {
           }
         />
       )}
-      <div className="view" hidden={!connected}>
+      <div className="view" hidden={!connected} onPointerMove={hover}>
         <div className="stage" hidden={!connected} ref={stage}>
           <div className="screen" ref={host} />
         </div>
@@ -155,6 +181,7 @@ export default function RemoteScreen({ device, syncing }: Props) {
       )}
       {connected && full && !side && (
         <div className="float" onPointerDown={(e) => e.preventDefault()}>
+          {captured && <span role="status">Keyboard captured · hold Esc to release</span>}
           {touch && !view && (
             <button
               onClick={() => {
@@ -169,11 +196,12 @@ export default function RemoteScreen({ device, syncing }: Props) {
           <button onClick={() => setControls(!controls)}>Controls</button>
           <button
             onClick={() => {
+              release();
               setFull(false);
               setControls(true);
             }}
           >
-            Exit
+            {captured ? "Release keyboard" : "Exit"}
           </button>
         </div>
       )}

@@ -1,68 +1,142 @@
 import { useState } from "react";
-import type { DeviceId, TmuxSession } from "../../../../shared/types";
+import { RotateCw, SquareTerminal } from "lucide-react";
+import type { TmuxKillRequest, TmuxSession } from "../../../../shared/types";
 import { Loading } from "../../components/Loading";
 import { useTmuxSessions } from "../../hooks/useTmuxSessions";
+import { api, message } from "../../lib/api";
+import { macNames, type MacId } from "../../lib/devices";
+import { ask, toast } from "../../lib/feedback";
+import { relativeTime } from "../../lib/format";
+import { newSessionName, sessionName, validSession } from "../../lib/sessions";
 
-/** The same rule as on the server. */
-const valid = /^[A-Za-z0-9_-]{1,64}$/;
+interface Props {
+  device: MacId;
+  /** An empty name opens a regular terminal. */
+  start: (session: string) => void;
+}
 
-export function SessionPicker({ device, start }: { device: DeviceId; start: (session: string) => void }) {
+export function SessionPicker({ device, start }: Props) {
   const { sessions, error, refresh } = useTmuxSessions(device);
-  const [name, setName] = useState("");
+  const mac = macNames[device];
+  async function kill(session: string) {
+    if (!(await ask(`Kill “${session}”? Everything running in it stops.`, "Kill session"))) return;
+    try {
+      await api("tmux/kill", { deviceId: device, session, confirm: true } satisfies TmuxKillRequest);
+    } catch (e) {
+      toast(message(e));
+    }
+    refresh();
+  }
   return (
-    <section className="panel picker">
-      <header>
-        <h2>Terminal</h2>
-        <button className="secondary" onClick={() => start("")}>
-          Plain shell
+    <div className="picker">
+      <section className="panel">
+        <h2>Regular terminal</h2>
+        <p>A command line on {mac}. It closes when you leave this page.</p>
+        <button className="primary" onClick={() => start("")}>
+          <SquareTerminal />
+          Open terminal
         </button>
-      </header>
-      <header>
-        <h3>tmux sessions</h3>
-        <button onClick={refresh}>Refresh</button>
-      </header>
-      {error ? (
-        <p>{error}</p>
-      ) : !sessions ? (
-        <Loading />
-      ) : sessions.length ? (
-        sessions.map((s) => <Session key={s.name} session={s} attach={() => start(s.name)} />)
-      ) : (
-        <p>No sessions running.</p>
-      )}
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid.test(name)) start(name);
-        }}
-      >
-        <input
-          className="grow"
-          placeholder="Session name"
-          aria-label="Session name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button disabled={!valid.test(name)}>Create</button>
-      </form>
-      <small>Use 1–64 letters, digits, hyphens or underscores.</small>
-    </section>
+      </section>
+      <section className="panel">
+        <header>
+          <h2>Sessions that keep running</h2>
+          <button aria-label="Refresh sessions" title="Refresh" onClick={refresh}>
+            <RotateCw />
+          </button>
+        </header>
+        <p>
+          A tmux session stays open on {mac} after you close Fleet, so long jobs carry on. Attach to it again
+          from any of your devices.
+        </p>
+        <NewSession taken={sessions?.map((s) => s.name)} start={start} />
+        {error ? (
+          <p role="status">{error}</p>
+        ) : !sessions ? (
+          <Loading />
+        ) : sessions.length ? (
+          <ul>
+            {sessions.map((s) => (
+              <Session key={s.name} session={s} attach={() => start(s.name)} kill={() => kill(s.name)} />
+            ))}
+          </ul>
+        ) : (
+          <p>No sessions yet.</p>
+        )}
+      </section>
+    </div>
   );
 }
 
-function Session({ session: s, attach }: { session: TmuxSession; attach: () => void }) {
+function NewSession({ taken, start }: { taken?: string[]; start: Props["start"] }) {
+  const [typed, setTyped] = useState("");
+  const name = sessionName(typed);
+  const problem =
+    name && !validSession(name)
+      ? "Use up to 64 letters, digits, hyphens or underscores."
+      : taken?.includes(name)
+        ? "This session already exists. Attach to it below."
+        : "";
   return (
-    <header className="item">
-      <div>
-        {s.name}
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!problem) start(name || newSessionName(taken));
+      }}
+    >
+      <div className="row">
+        <input
+          className="grow"
+          placeholder="Name (optional)"
+          aria-label="Session name, optional"
+          aria-describedby="session-problem"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        <button className="secondary" disabled={!!problem}>
+          New session
+        </button>
+      </div>
+      <small id="session-problem" role="status">
+        {problem}
+      </small>
+    </form>
+  );
+}
+
+function Session({
+  session: s,
+  attach,
+  kill,
+}: {
+  session: TmuxSession;
+  attach: () => void;
+  kill: () => void;
+}) {
+  // tmux allows names that Fleet does not pass to a shell.
+  const usable = validSession(s.name);
+  return (
+    <li className="compact-row">
+      <div className="grow">
+        <strong className="ellipsis">{s.name}</strong>
         <small>
-          {s.windows} {s.windows === 1 ? "window" : "windows"} · {s.attached ? "Attached" : "Detached"}
+          {usable
+            ? [
+                s.attached ? "Open somewhere" : "Running in the background",
+                s.windows + (s.windows === 1 ? " window" : " windows"),
+                "started " + relativeTime(s.createdAt, Date.now()).toLowerCase(),
+              ].join(" · ")
+            : "Fleet can’t open this name. Rename it in tmux."}
         </small>
       </div>
-      <button disabled={!valid.test(s.name)} onClick={attach}>
+      <button aria-label={"Kill " + s.name} disabled={!usable} onClick={kill}>
+        Kill
+      </button>
+      <button className="secondary" aria-label={"Attach to " + s.name} disabled={!usable} onClick={attach}>
         Attach
       </button>
-    </header>
+    </li>
   );
 }

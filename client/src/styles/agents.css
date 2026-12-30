@@ -1,12 +1,48 @@
-.grid details {
-  padding-top: 0;
-  margin: 10px 0 -8px;
-}
-.thread-open {
+.compact-list > h3 {
   display: flex;
   align-items: center;
-  min-height: 44px;
-  gap: 5px;
+  gap: 8px;
+  padding: 12px 0 6px;
+}
+.idle > h3 {
+  color: var(--sub);
+}
+.idle .work-row strong {
+  font-weight: 500;
+}
+.work-row {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.work-row > .grow {
+  flex: 1 1 0;
+}
+.work-row > .provider {
+  display: flex;
+  align-self: flex-start;
+  padding-top: 1px;
+}
+.idle .provider {
+  color: var(--sub);
+}
+.work-row > :is(button, .button) {
+  color: var(--sub);
+  padding: 0;
+  width: 44px;
+  margin-right: -6px;
+}
+.compact-row.work-row > pre {
+  flex: 1 0 100%;
+}
+.work-row a:not(.button):hover {
+  background: none;
+  text-decoration: underline;
+}
+.work-row:focus {
+  outline: none;
+}
+.work-row:focus strong {
+  text-decoration: underline;
 }
 .thread-title {
   display: -webkit-box;
@@ -14,19 +50,22 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.thread-info {
-  text-align: right;
+.state {
+  color: var(--ink);
 }
-.thread-info .waiting::before {
+.state::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: #159669;
+}
+.state:is(.waiting, .stalled)::before {
   background: var(--warm);
 }
-.thread-info .failed::before {
+.state.failed::before {
   background: #c65350;
-}
-.thread-info .idle::before {
-  background: var(--sub);
-}
-.folder-link {
-  padding-inline: 4px;
-  width: fit-content;
 }

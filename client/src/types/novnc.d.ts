@@ -5,6 +5,8 @@ declare module "@novnc/novnc" {
     scaleViewport: boolean;
     viewOnly: boolean;
     focusOnClick: boolean;
+    /** Private to noVNC: number of the sign-in method in use, -1 before one is chosen. */
+    readonly _rfbAuthScheme: number;
     focus(options?: FocusOptions): void;
     sendCredentials(credentials: Record<string, string>): void;
     sendKey(keysym: number, code?: string, down?: boolean): void;

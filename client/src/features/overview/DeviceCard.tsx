@@ -13,15 +13,22 @@ import { PowerDialog } from "./PowerDialog";
 
 interface Props {
   device: FleetDevice;
+  /** Position on small screens, where both columns become one. */
+  order: number;
+  selected: boolean;
   telemetry?: SystemTelemetry;
   error?: TelemetryError;
 }
 
-export function DeviceCard({ device, telemetry, error }: Props) {
+export function DeviceCard({ device, order, selected, telemetry, error }: Props) {
   const [action, setAction] = useState<PowerAction>();
   const { busy, result, latency, ping, power } = useDeviceActions(device);
   return (
-    <article data-device={device.id} className={"panel device " + (device.online ? "online" : "offline")}>
+    <article
+      style={{ order }}
+      aria-current={selected || undefined}
+      className={"panel device " + (device.online ? "online" : "offline")}
+    >
       <header>
         <Hardware device={device} />
         <div className="grow">

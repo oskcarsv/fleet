@@ -13,11 +13,12 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
 
 ## Features
 
+- **One device selector:** in the header of every section. The choice stays while you move around and after a reload.
 - **Fleet:** which devices are online, with CPU, memory, disk, battery and top processes of both Macs, Tailscale traffic per device, and lock, sleep, restart and wake.
-- **Screen:** see and control a Mac from a phone. A trackpad with the usual gestures, live typing, Mac shortcuts, pinch to zoom, and a clipboard that respects private items.
-- **Terminal:** a shell on either Mac, with `tmux` sessions and the keys that a touch keyboard lacks.
+- **Screen:** see and control a Mac from a phone. A trackpad with the usual gestures, live typing, Mac shortcuts, pinch to zoom, and a clipboard that respects private items. From a computer, **Capture keyboard** also sends browser shortcuts such as ⌘W, see [below](#keyboard-shortcuts-on-the-remote-screen).
+- **Terminal:** a shell on either Mac, and `tmux` sessions that keep running after you close Fleet. With the keys that a touch keyboard lacks.
 - **Files:** browse, preview, upload and download on both Macs, plus a clipboard shared by all devices.
-- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, and the development servers that are running.
+- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, with the model of each thread, what each process is for, and which process runs which thread. The icons are neutral signs drawn for Fleet, not logos.
 
 ## Architecture
 
@@ -30,7 +31,7 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
                              ├─ http/        guard: client IP, Host, Origin
                              ├─ routes/      JSON API and WebSockets
                              ├─ collectors/  telemetry, agents, services, traffic ──► ps, lsof, tailscale
-                             └─ services/    files, clipboard, power, terminal, screen
+                             └─ services/    files, clipboard, power, terminal, tmux, screen
                                    │
                                    ├──► this Mac: file system, pseudo-terminal, Screen Sharing
                                    └──► MacBook Air: SSH and Screen Sharing over Tailscale
@@ -66,10 +67,23 @@ Use the HTTPS address on the iPhone and iPad. Installing the PWA offline shell, 
 
 ## Set up the Macs
 
-- **Screen:** turn on Screen Sharing on both Macs. Sign in with a macOS user name and password; Fleet does not store them.
-- **MacBook Air:** turn on Remote Login and authorize the Mac mini's SSH key. Telemetry, files and `tmux` lists need key login; the terminal can also ask for a password.
+- **Screen:** turn on Screen Sharing on both Macs. Sign in with a macOS user name and password, on every connection.
+- **MacBook Air:** turn on Remote Login and authorize the Mac mini's SSH key. Telemetry, files, and listing or killing `tmux` sessions need key login; the terminal can also ask for a password.
 - **Restart:** macOS may ask once for permission to control System Events.
 - **Files:** macOS may block folders such as Documents until Node.js is allowed under Privacy & Security.
+
+## Keyboard shortcuts on the Remote Screen
+
+While you are in control and the pointer is over the picture, keys go to the Mac. The browser keeps some of them for itself:
+
+| Shortcut | In a tab | With **Capture keyboard** |
+|---|---|---|
+| ⌘C, ⌘V, ⌘Z, arrows and most others | Mac on screen | Mac on screen |
+| ⌘W, ⌘T, ⌘N | your browser | Mac on screen |
+| ⌘Q | your browser | your browser |
+| ⌘Tab, ⌘Space and other macOS shortcuts | your computer | your computer |
+
+**Capture keyboard** opens full screen and uses the [Keyboard Lock API](https://developer.chrome.com/docs/capabilities/web-apis/keyboard-lock), which only Chromium browsers have. Hold Esc, or press *Release keyboard*, to leave. The table follows Chromium's source code; other browsers built on it may differ. For everything that does not arrive, **More** has a button. Fleet also asks before its tab closes while you are in control.
 
 ## Settings
 
@@ -112,7 +126,8 @@ Inside that boundary, Fleet
 - checks `Host` and `Origin`, so that websites open on your devices cannot use it;
 - keeps file access inside one folder, also through symbolic links;
 - asks before power actions;
-- keeps clipboard text in memory only, and leaves signing in to Screen Sharing to macOS.
+- keeps clipboard text in memory only, and leaves signing in to Screen Sharing to macOS;
+- asks for the Screen Sharing user name and password on every connection, also after an app switch on iOS has ended one. They stay in the memory of the page until macOS has answered, and are never stored, logged or used again. Fleet only signs in the way Apple does, which encrypts them for the Mac before they leave the browser, and gives up when the Mac does not answer. When the browser goes away, Fleet ends the signed-in connection to the Mac.
 
 Read [ops/SECURITY_CHECKLIST.md](./ops/SECURITY_CHECKLIST.md) before you install it. It lists the known limits too.
 

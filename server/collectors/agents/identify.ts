@@ -36,9 +36,11 @@ export function identifyAgent(command: string): AgentKind | null {
     case "antigravity":
       return { provider: "antigravity", name: "Antigravity", app: false };
     case "gemini":
-      return { provider: "other", name: "Gemini CLI", app: false };
+      return { provider: "gemini", name: "Gemini CLI", app: false };
+    case "grok":
+      return { provider: "grok", name: "Grok", app: false };
     case "cursor-agent":
-      return { provider: "other", name: "Cursor Agent", app: false };
+      return { provider: "cursor", name: "Cursor Agent", app: false };
     case "opencode":
       return { provider: "other", name: "OpenCode", app: false };
     case "aider":
@@ -46,6 +48,14 @@ export function identifyAgent(command: string): AgentKind | null {
     default:
       return null;
   }
+}
+
+/** The conversation that a command line resumes or starts, unless it continues as a copy. */
+export function conversationId(command: string): string | undefined {
+  if (/\s--fork-session\b/.test(command)) return;
+  return /\s--(?:resume|session-id)[= ]([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?=\s|$)/.exec(
+    command,
+  )?.[1];
 }
 
 /** Command lines can carry credentials, which must not reach the browser. */

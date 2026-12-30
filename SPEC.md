@@ -31,19 +31,27 @@
 - **Tailscale traffic:** a small map of the devices around the host, and for each online device the path (*Direct*, *Relay* or *Idle*), the current rate, a short graph and the totals. `GET /api/traffic` and the `traffic` event derive this from the byte counters in `tailscale status --json`, sampled every 3 seconds while someone is watching. The last 40 samples stay in memory. No IPs or host names are returned.
 - Quick power actions for Mac mini and MacBook Air: **Lock Screen**, **Sleep**, **Restart**, and **Wake-on-LAN** (with confirmation dialog before execution).
 
+### Device selector
+- One selector in the header of every section, with a line icon per kind of device and an online dot. The choice is kept in the browser (`localStorage`), and links that name a device change it. An unknown or removed device falls back to the host.
+- The selected device comes first in the overview. A section that it does not have says so and offers the devices that do. Agents and services exist for the host only.
+
 ### Module 2: Remote Screen (VNC over WebSocket)
 - View and control **Mac mini** and **MacBook Air** screens in-browser via a WebSocket-to-TCP proxy targeting macOS Screen Sharing (port `5900`).
 - Client uses `@novnc/novnc` (or clean RFB canvas) with scaling/fit modes.
+- **Signing in:** every connection asks for the macOS user name and password. Fleet drops them once macOS has answered, never fills them in and never sends them by itself. Each browser has its own connection to the Mac, which ends with it.
 - **Watch / Take control:** touch devices start by watching, which sends nothing to the Mac. Taking control is one tap and stays visible.
 - **Touch trackpad:** below the picture (drag to move, tap to click, double tap to double-click or drag, two-finger tap to right-click, two-finger drag to scroll).
 - **Picture:** pinch to zoom, drag to pan, and one tap on *Fit*. These gestures belong to the picture and the pointer gestures to the trackpad, so they never mix.
 - **Keys:** `⌘`, `Esc`, `Tab`, `Space`, arrows, `⌫` and `Return`, live typing with the device's keyboard, and a searchable palette of macOS commands. All need control.
+- **Pointer:** the shape that the Mac sends, or this computer's own arrow when it sends none or an empty one. It is never hidden.
+- **Computer keyboard:** keys go to the Mac while the picture has the focus, which it gets on connecting, on a click and when the pointer moves over it, but never from a text field or dialog. *Capture keyboard* adds the shortcuts that browsers reserve, through full screen and the Keyboard Lock API, until Esc is held, full screen ends, the user only watches or the connection closes. Keys whose release gets lost are let go. Closing the tab while in control asks first.
 - **Landscape:** the picture takes the full height, with the controls at the sides.
 - **Clipboard:** *Send to Mac* and *Get from Mac* for the Mac on screen, with private items left out by default.
 
 ### Module 3: Browser Terminal (SSH/PTY over WebSocket)
 - Interactive `xterm.js` terminal connected via WebSocket to local PTY (Mac mini) or SSH (MacBook Air).
-- **`tmux` Integration:** List active `tmux` sessions on the target Mac and attach/create with one tap.
+- **Regular terminal:** one tap, and it ends when the user leaves.
+- **Sessions (`tmux`):** keep running on the Mac and open from any device. List, *Attach*, *Kill* (`POST /api/tmux/kill`, asks first) and *New session* with an optional name; without one it becomes `session-N`.
 - **Mobile Shortcut Bar:** `Esc`, `Tab`, `Ctrl`, `Ctrl+C`, `Ctrl+D`, arrows, and common `tmux` prefix shortcuts.
 
 ### Module 4: Files & Shared Clipboard
@@ -52,6 +60,8 @@
 
 ### Module 5: T3 Code & Coding Agents Monitor
 - Live panel inspecting active **T3 Code**, **Codex**, **Claude**, **Antigravity**, and coding agent processes/sessions running on the Mac mini.
+- Threads and processes are listed as running first and idle below, with a neutral icon for the maker of the model or the agent. Each process says in one line what it is for.
+- A thread is linked to its process only when the conversation id that T3 Code stored is on the command line of exactly one process. Nothing is guessed from folders.
 - Shows agent/process name, working directory or project, CPU/memory, uptime, and an **Active / Idle / Possibly Stalled** indicator so you can check from iPhone if a coding agent is still making progress or got stuck.
 - **Open T3 Code** links to the address found in `tailscale serve status --json`. Active and recent T3 Code threads come from its local database, opened read-only; without it the list is empty.
 - Agents and threads with a project folder inside the files root can open the Terminal there. The folder is checked by the path jail and used only as the working directory.
@@ -70,7 +80,7 @@ fleet/
 │   ├── http/             # Request guard, body and response helpers, static files
 │   ├── routes/           # JSON API and WebSocket routes per area
 │   ├── collectors/       # Telemetry, agents, T3 Code, services, traffic, tmux
-│   ├── services/         # Files, clipboard, power, wake, terminal, screen, live events
+│   ├── services/         # Files, clipboard, power, wake, terminal, tmux, screen, live events
 │   ├── security/         # IP rules, path jail
 │   ├── tailscale/        # CLI, status and serve parsing, device state
 │   └── lib/              # Configuration, settings, processes, SSH, errors
@@ -81,7 +91,7 @@ fleet/
 │   ├── lib/              # API client, formatting, key codes
 │   └── styles/           # Tokens, base and one style sheet per area
 ├── ops/                  # LaunchAgent, Tailscale Serve helper, security checklist
-└── tests/                # Unit, API and script tests
+└── tests/                # Unit, API, script and browser tests
 ```
 
 ## 5. Security & Networking

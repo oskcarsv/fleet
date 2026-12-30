@@ -1,16 +1,26 @@
-import { useEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import RFB from "@novnc/novnc";
 import type { MacId } from "../lib/devices";
 import { message, ws } from "../lib/api";
+import { keepCursorVisible } from "../lib/cursor";
+import { syncHeldKeys } from "../lib/held-keys";
 
 type Credentials = Record<string, string>;
 
-// iOS drops the connection on every app switch, so reconnecting must not ask
-// again. Kept in this page's memory only: never stored, gone after a reload.
-const signedIn = new Map<MacId, Credentials>();
+/** noVNC keeps the object that it was given, so this empties its copy as well. */
+function wipe(credentials: Credentials | undefined) {
+  for (const name in credentials) delete credentials[name];
+}
 
 /** Without scrolling the page to the canvas. */
 export const focusCanvas = (rfb: RFB) => rfb.focus({ preventScroll: true });
+
+/** Apple's own method, the only one here that encrypts a macOS user name and password. */
+const APPLE_SIGN_IN = 30;
+const OTHER_SIGN_IN =
+  "This Mac did not ask for a macOS user name and password in a safe way. In its Screen Sharing settings, turn off “VNC viewers may control screen with password”.";
+/** How long the Mac may take to answer a sign-in. */
+const SIGN_IN_MS = 20_000;
 
 interface Options {
   device: MacId;
@@ -24,16 +34,32 @@ interface Options {
 /** One Screen Sharing connection: signing in, status, and who is in control. */
 export function useRemoteSession({ device, host, touch, view }: Options) {
   const client = useRef<RFB | null>(null),
+    /** Only while signing in. Every connection asks again, on purpose. */
     entered = useRef<Credentials>(undefined),
+    deadline = useRef<number>(undefined),
     pointer = useRef({ clientX: 0, clientY: 0 });
   const [attempt, setAttempt] = useState(0),
+    /** Apart from the status, which can hold words of the other side. */
+    [connected, setConnected] = useState(false),
     [status, setStatus] = useState("Ready"),
     /** What the Mac asks for, while the sign-in dialog is open. */
     [fields, setFields] = useState<string[]>([]);
-  // The remembered sign-ins live outside React.
-  const [, redraw] = useReducer((count: number) => count + 1, 0);
-  const connected = status === "Connected";
   const focusOnClick = () => !touch && matchMedia("(pointer: fine)").matches;
+
+  function forget() {
+    clearTimeout(deadline.current);
+    wipe(entered.current);
+    entered.current = undefined;
+  }
+  /** The effect below then closes the connection. */
+  function end(reason: string) {
+    forget();
+    setFields([]);
+    setConnected(false);
+    setStatus(reason);
+    setAttempt(0);
+  }
+  const disconnect = () => end("Disconnected");
 
   useEffect(() => {
     if (!attempt) return;
@@ -58,41 +84,43 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
     r.viewOnly = view;
     // Let touch gestures leave the live keyboard focused.
     r.focusOnClick = focusOnClick();
-    entered.current = undefined;
     let failure = "";
     const listen = (type: string, fn: (e: Event) => void) => {
       r.addEventListener(type, fn);
       cleanup.push(() => r.removeEventListener(type, fn));
     };
     listen("credentialsrequired", (e) => {
-      const known = signedIn.get(device);
-      if (known) r.sendCredentials(known);
-      else setFields((e as CustomEvent).detail.types);
+      if (r._rfbAuthScheme === APPLE_SIGN_IN) setFields((e as CustomEvent).detail.types);
+      else end(OTHER_SIGN_IN);
     });
     listen("securityfailure", (e) => {
       failure = (e as CustomEvent).detail.reason || "Authentication failed";
-      signedIn.delete(device);
+      forget();
       setFields([]);
       setStatus(failure);
     });
     listen("connect", () => {
-      if (entered.current) signedIn.set(device, entered.current);
-      entered.current = undefined;
+      // Some methods ask for nothing.
+      if (r._rfbAuthScheme !== APPLE_SIGN_IN) return end(OTHER_SIGN_IN);
+      forget();
+      setConnected(true);
       setStatus("Connected");
     });
     listen("disconnect", (e) => {
-      setFields([]);
       client.current = null;
-      setStatus(
+      end(
         failure ||
           ((e as CustomEvent).detail.clean
             ? "Disconnected"
             : "Connection failed. Check Screen Sharing and the Mac’s availability."),
       );
-      setAttempt(0);
     });
+    // The browser may keep a closed page and show it again later.
+    window.addEventListener("pagehide", disconnect);
+    cleanup.push(() => window.removeEventListener("pagehide", disconnect));
     return () => {
       cleanup.forEach((remove) => remove());
+      forget();
       client.current = null;
       r.disconnect();
     };
@@ -112,8 +140,12 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
   }, [touch, view]);
 
   useEffect(() => {
-    if (connected && !touch && !view && client.current) focusCanvas(client.current);
-  }, [connected, touch, view]);
+    const canvas = host.current?.querySelector("canvas");
+    // On touch devices noVNC draws the pointer itself.
+    if (!connected || touch || !canvas) return;
+    const cleanup = [keepCursorVisible(canvas), syncHeldKeys(canvas)];
+    return () => cleanup.forEach((remove) => remove());
+  }, [connected, touch]);
 
   return {
     client,
@@ -121,22 +153,16 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
     connected,
     connecting: attempt > 0,
     fields,
-    remembered: signedIn.has(device),
     connect: () => setAttempt(1),
-    disconnect() {
-      setFields([]);
-      setStatus("Disconnected");
-      setAttempt(0);
-    },
+    disconnect,
     signIn(credentials: Credentials) {
       entered.current = credentials;
+      deadline.current = window.setTimeout(
+        () => end("The Mac did not answer in time. Try again."),
+        SIGN_IN_MS,
+      );
       client.current?.sendCredentials(credentials);
       setFields([]);
-    },
-    forget() {
-      signedIn.delete(device);
-      setStatus("Ready");
-      redraw();
     },
   };
 }

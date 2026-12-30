@@ -33,18 +33,23 @@ export function Shell({ device, dark, folder, connection, reconnect, leave }: Pr
             <span className="folder-name" title={folder}>
               {folder.split("/").filter(Boolean).at(-1) || "/"}
             </span>
+          ) : connection.session ? (
+            `Session ${connection.session} · `
           ) : (
-            (connection.session || "Shell") + " · "
+            "Terminal · "
           )}
           {status}
         </small>
         {status && status !== "Connected" && status !== "Connecting" && (
           <button onClick={reconnect}>Reconnect</button>
         )}
-        <button onClick={leave}>{status === "Connected" ? "Disconnect" : "Sessions"}</button>
+        <button onClick={leave}>
+          {connection.session && status === "Connected" ? "Leave running" : "Close"}
+        </button>
       </header>
       <div className="terminal" ref={terminal.host} />
       <KeyBar
+        tmux={!!connection.session}
         ctrl={terminal.ctrl}
         toggleCtrl={() => terminal.holdCtrl(!terminal.ctrl)}
         input={terminal.input}

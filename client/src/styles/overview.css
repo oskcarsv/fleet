@@ -1,3 +1,6 @@
+.device[aria-current] {
+  border-color: var(--sub);
+}
 .stack {
   display: grid;
   gap: 16px;
@@ -98,15 +101,6 @@ progress::-webkit-progress-value {
   }
   .stack {
     display: contents;
-  }
-  .device[data-device="ipad-air"] {
-    order: 1;
-  }
-  .device[data-device="iphone"] {
-    order: 2;
-  }
-  .grid {
-    grid-template-columns: 1fr;
   }
   .actions a,
   .actions button {

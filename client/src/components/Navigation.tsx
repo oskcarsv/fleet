@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Bot, Folder, LayoutGrid, Monitor, SquareTerminal } from "lucide-react";
 import type { FleetDevice } from "../../../shared/types";
-import { pages, type Page } from "../hooks/useRoute";
+import { pages, type Page } from "../lib/route";
 
 const icons = { Fleet: LayoutGrid, Screen: Monitor, Terminal: SquareTerminal, Files: Folder, Agents: Bot };
 

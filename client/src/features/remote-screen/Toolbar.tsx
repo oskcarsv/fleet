@@ -1,10 +1,13 @@
-import { Clipboard, Eye, Maximize, MousePointerClick, X } from "lucide-react";
+import { Clipboard, Eye, Keyboard, Maximize, MousePointerClick, X } from "lucide-react";
 
 interface Props {
   watching: boolean;
   /** Beside the picture: the icons get a label. */
   side: boolean;
   toggleControl: () => void;
+  captured: boolean;
+  /** Absent on touch devices and while watching. */
+  toggleCapture?: () => void;
   openClipboard: () => void;
   disconnect: () => void;
   /** Absent where the picture already has the whole screen. */
@@ -15,6 +18,8 @@ export function Toolbar({
   watching,
   side,
   toggleControl,
+  captured,
+  toggleCapture,
   openClipboard,
   disconnect,
   enterFullscreen,
@@ -28,6 +33,15 @@ export function Toolbar({
         {watching ? <MousePointerClick /> : <Eye />}
         {watching ? "Take control" : "Watch only"}
       </button>
+      {toggleCapture && (
+        <button
+          title="Full screen, with shortcuts such as ⌘W and ⌘T going to the Mac. Hold Esc to leave."
+          onClick={toggleCapture}
+        >
+          <Keyboard />
+          {captured ? "Release keyboard" : "Capture keyboard"}
+        </button>
+      )}
       <button aria-label="Clipboard" onClick={openClipboard}>
         <Clipboard />
         {side && "Clipboard"}

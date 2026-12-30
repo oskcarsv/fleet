@@ -7,23 +7,11 @@ interface Props {
   /** "Ready", "Connecting", "Disconnected", or the reason of a failure. */
   status: string;
   connecting: boolean;
-  /** This page still knows the sign-in. */
-  remembered: boolean;
   connect: () => void;
   cancel: () => void;
-  forget: () => void;
 }
 
-export function ConnectPanel({
-  device,
-  touch,
-  status,
-  connecting,
-  remembered,
-  connect,
-  cancel,
-  forget,
-}: Props) {
+export function ConnectPanel({ device, touch, status, connecting, connect, cancel }: Props) {
   return (
     <section className="panel connect">
       <Hardware device={{ id: device, online: false }} />
@@ -35,7 +23,8 @@ export function ConnectPanel({
       <p>
         <b>1 · Connect to your Mac</b>
         <br />
-        Sign in to Screen Sharing with your Mac user name and password.
+        Sign in to Screen Sharing with your Mac user name and password. Fleet asks on every connection and
+        never keeps them.
       </p>
       <p>
         <b>2 · Unlock the screen</b>
@@ -47,7 +36,6 @@ export function ConnectPanel({
       <button className="primary" onClick={connecting ? cancel : connect}>
         {connecting ? "Cancel" : status === "Ready" ? "Connect" : "Reconnect"}
       </button>
-      {!connecting && remembered && <button onClick={forget}>Forget sign-in</button>}
     </section>
   );
 }

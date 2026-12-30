@@ -3,11 +3,20 @@ import { CopyButton } from "../../components/CopyButton";
 import { Loading } from "../../components/Loading";
 import { useServices } from "../../hooks/useServices";
 
-export function Services({ host }: { host?: string }) {
-  const { services, failed } = useServices();
+/** Fleet only sees what runs on its own host. */
+export function Services({ host, selected }: { host?: string; selected: boolean }) {
   return (
     <>
       <h2>Services</h2>
+      {selected ? <ServiceList host={host} /> : <small>Fleet lists services on {host} only.</small>}
+    </>
+  );
+}
+
+function ServiceList({ host }: { host?: string }) {
+  const { services, failed } = useServices();
+  return (
+    <>
       {failed && (
         <small role="status">Couldn’t refresh services.{services && " Showing the last update."}</small>
       )}

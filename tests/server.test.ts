@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { request, type Server } from "node:http";
@@ -34,6 +35,9 @@ process.env.FLEET_FILES_ROOT = root;
 process.env.SHELL = "/bin/sh";
 process.env.FLEET_T3_HOME = join(base, "no-t3");
 process.env.FLEET_CONFIG = join(base, "settings", "config.json");
+// Its own tmux server, away from the real sessions.
+process.env.TMUX_TMPDIR = base;
+delete process.env.TMUX;
 const { createApp } = await import("../server/app.ts");
 
 const pasteboard = { text: "copied before sync", secret: false, change: 0, markedConcealed: false };
@@ -96,6 +100,45 @@ async function rejected(path: string, headers: Record<string, string>): Promise<
   ws.terminate();
   return res.statusCode;
 }
+
+const tmux = (...args: string[]) => spawnSync("tmux", args, { encoding: "utf8" });
+
+describe("tmux sessions", () => {
+  const kill = async (body: unknown) => {
+    const response = await fetch(`${origin}/api/tmux/kill`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { Origin: origin },
+    });
+    return [response.status, ((await response.json()) as { code?: string }).code];
+  };
+
+  test("kills only what was named and confirmed", async () => {
+    const request = { deviceId: "mac-mini", session: "work", confirm: true };
+    assert.deepEqual(await kill({ ...request, confirm: undefined }), [400, "confirmation_required"]);
+    assert.deepEqual(await kill({ ...request, confirm: "true" }), [400, "confirmation_required"]);
+    for (const session of ["", "a;b", "=work", "work:0", "$(id)", ["work"], null, undefined])
+      assert.deepEqual(await kill({ ...request, session }), [400, "invalid_session"], String(session));
+    assert.equal((await kill({ ...request, deviceId: "iphone" }))[0], 400);
+    assert.equal((await kill({ ...request, deviceId: ["mac-mini"] }))[0], 400);
+    assert.equal((await kill(null))[0], 400);
+  });
+
+  test("matches the whole name", { skip: tmux("-V").error && "tmux is not installed" }, async (t) => {
+    t.after(() => tmux("kill-server"));
+    const created = tmux("-f", "/dev/null", "new-session", "-d", "-s", "work-2", "sleep 60");
+    assert.equal(created.status, 0, created.stderr);
+    const request = { deviceId: "mac-mini", session: "work", confirm: true };
+    assert.deepEqual(await kill(request), [404, "session_missing"]);
+    const names = async () =>
+      ((await (await fetch(`${origin}/api/tmux?device=mac-mini`)).json()) as { name: string }[]).map(
+        (s) => s.name,
+      );
+    assert.deepEqual(await names(), ["work-2"]);
+    assert.deepEqual(await kill({ ...request, session: "work-2" }), [200, undefined]);
+    assert.deepEqual(await names(), []);
+  });
+});
 
 describe("request guard", () => {
   test("rejects unknown hosts, foreign origins and Funnel", async () => {
