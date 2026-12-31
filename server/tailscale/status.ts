@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
-import type { DeviceId, DeviceOS, FleetDevice } from "../../shared/types.ts";
+import type { DeviceId, DeviceOS, FleetDevice, OwnedDevice } from "../../shared/types.ts";
 import { isTailscaleIp, normalizeIp } from "../security/ip.ts";
+import { cleanText, domainOf, type HostIdentity } from "../trust/identity.ts";
 
 interface DeviceSpec {
   readonly id: DeviceId;
@@ -149,35 +150,64 @@ function createPlaceholderDevice(spec: DeviceSpec): FleetDevice {
   };
 }
 
-/** The domain of this tailnet, such as "tailnet.ts.net", null when unknown. */
-function tailnetSuffix(status: Record<string, unknown>): string | null {
-  const suffix = asRecord(status.CurrentTailnet)?.MagicDNSSuffix ?? status.MagicDNSSuffix;
-  return typeof suffix === "string" && suffix !== "" ? stripTrailingDots(suffix).toLowerCase() : null;
+/** This Mac as Tailscale knows it, null while Tailscale is not running. */
+export function findHost(raw: unknown): HostIdentity | null {
+  const status = unwrapStatusObject(raw);
+  const self = asRecord(status?.Self);
+  if (status?.BackendState !== "Running" || self === null) {
+    return null;
+  }
+  const { ID: id, PublicKey: key, UserID: user } = self;
+  const domain = domainOf(self.DNSName);
+  if (typeof id !== "string" || id === "" || typeof key !== "string" || key === "" || domain === "") {
+    return null;
+  }
+  const tailnet = asRecord(status.CurrentTailnet)?.StableID;
+  return {
+    id,
+    key,
+    user: isTagged(self) || !isUser(user) ? null : String(user),
+    domain,
+    tailnet: typeof tailnet === "string" && tailnet !== "" ? tailnet : domain,
+  };
 }
 
 const isTagged = (node: Record<string, unknown>) => Array.isArray(node.Tags) && node.Tags.length > 0;
+const isUser = (user: unknown) => /^[1-9]\d*$/.test(String(user));
 
-/**
- * Machines of other people choose their own names, so they could pose as a fleet device: those
- * shared from another tailnet, and those of other users of this one. Tagged machines belong to
- * no user; only an administrator can approve a tag.
- */
-function isForeign(
-  node: Record<string, unknown>,
-  self: Record<string, unknown> | null,
-  suffix: string | null,
-): boolean {
-  if (node.ShareeNode === true) {
-    return true;
+/** Whether the machine belongs to the owner of this Mac: same user and tailnet, neither tagged nor shared. */
+function isOwned(node: Record<string, unknown>, self: Record<string, unknown>): boolean {
+  return (
+    isUser(self.UserID) &&
+    String(node.UserID) === String(self.UserID) &&
+    !isTagged(node) &&
+    !isTagged(self) &&
+    node.ShareeNode !== true &&
+    domainOf(node.DNSName) !== "" &&
+    domainOf(node.DNSName) === domainOf(self.DNSName)
+  );
+}
+
+/** The other machines of the owner. */
+export function findOwnedNodes(raw: unknown): OwnedDevice[] {
+  const status = unwrapStatusObject(raw);
+  const self = asRecord(status?.Self);
+  if (self === null) {
+    return [];
   }
-  const dnsName = typeof node.DNSName === "string" ? stripTrailingDots(node.DNSName).toLowerCase() : "";
-  if (suffix !== null && !dnsName.endsWith(`.${suffix}`)) {
-    return true;
-  }
-  if (self === null || typeof self.UserID !== "number" || isTagged(self) || isTagged(node)) {
-    return false;
-  }
-  return node.UserID !== self.UserID;
+  return Object.values(asRecord(status?.Peer) ?? {}).flatMap((value) => {
+    const node = asRecord(value);
+    if (node === null || typeof node.ID !== "string" || !isOwned(node, self)) return [];
+    return [
+      {
+        id: node.ID,
+        name: cleanText(String(node.DNSName).split(".")[0], "Unnamed device"),
+        os: cleanText(node.OS),
+        address: tailscaleIps(node)[0] ?? "",
+        online: node.Online === true,
+      },
+    ];
+  });
 }
 
 export interface MatchedCandidate {
@@ -186,14 +216,17 @@ export interface MatchedCandidate {
   online: boolean;
 }
 
-/** Every entry that stands for a fleet device, this Mac first. A replaced phone may have left an old one. */
+/**
+ * Every entry that stands for a fleet device, this Mac first. Fleet opens SSH and Screen Sharing
+ * connections to them and passes passwords on, so machines of other people never count. An
+ * approval lets a device use Fleet, it does not make it one of the Macs.
+ */
 function fleetNodes(status: Record<string, unknown>): (MatchedCandidate & { id: DeviceId })[] {
   const running = status.BackendState === "Running";
-  const suffix = tailnetSuffix(status);
   const self = asRecord(status.Self);
   const peers = Object.values(asRecord(status.Peer) ?? {})
     .map(asRecord)
-    .filter((node) => node !== null && !isForeign(node, self, suffix));
+    .filter((node) => node !== null && self !== null && isOwned(node, self));
   return [self, ...peers].flatMap((node) => {
     if (node === null) return [];
     const isHost = node === self;
@@ -214,18 +247,6 @@ export function matchFleetNodes(raw: unknown): Map<DeviceId, MatchedCandidate> {
     }
   }
   return matched;
-}
-
-/**
- * Which device each address belongs to, for all entries of the four devices, online or not:
- * Tailscale can be late to notice that one is back. Null while Tailscale is not running.
- */
-export function fleetAddresses(raw: unknown): Map<string, DeviceId> | null {
-  const status = unwrapStatusObject(raw);
-  if (status?.BackendState !== "Running") {
-    return null;
-  }
-  return new Map(fleetNodes(status).flatMap(({ id, node }) => tailscaleIps(node).map((ip) => [ip, id])));
 }
 
 export function parseTailscaleStatus(raw: unknown): FleetDevice[] {

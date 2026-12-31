@@ -1,0 +1,52 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.settings h3 {
+  padding: 12px 0 6px;
+}
+.settings header h3 {
+  padding: 0;
+}
+.settings .panel > header {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.settings .segment {
+  flex: 0 1 240px;
+}
+.settings .none {
+  margin: 0 0 12px;
+  color: var(--sub);
+}
+.settings h3 + small {
+  padding-bottom: 6px;
+}
+.trust-row > .device-icon {
+  margin: 0 6px 0 2px;
+}
+input.pairing-code {
+  width: 100%;
+  text-align: center;
+  font:
+    600 22px "SF Mono",
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  min-height: 56px;
+}
+@media (max-width: 540px) {
+  .settings .segment {
+    flex-basis: 100%;
+  }
+  .trust-row {
+    flex-wrap: wrap;
+  }
+  .trust-row > .grow {
+    flex: 1 1 calc(100% - 60px);
+  }
+  .trust-row > button:first-of-type {
+    margin-left: auto;
+  }
+}

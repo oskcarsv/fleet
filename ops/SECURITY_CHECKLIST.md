@@ -2,9 +2,15 @@
 
 ## Trust Model (Read First)
 
-Fleet has **no login screen or user authentication by design**. Trust is enforced solely by Tailscale: Fleet answers the Mac mini itself and the Tailscale addresses of the four devices.
+Fleet has **no login screen or user authentication by design**. Tailscale says which device is asking, and Fleet decides whether it is trusted:
 
-**Be plain about what this means:** each of these devices, and whoever holds one unlocked, gets an interactive shell, file browser access (within `FLEET_FILES_ROOT`), VNC screen proxy access, shared clipboard access, and power actions running as the macOS user hosting Fleet. Restrict tailnet access tightly with Tailscale ACLs and never expose Fleet to the public internet.
+| Device | *My devices* (`owner`, default) | *Approved only* (`approved-only`) |
+|---|---|---|
+| The Mac mini itself | trusted | trusted |
+| Same Tailscale user and tailnet as the Mac mini, no tag, not shared | trusted | needs approval |
+| Every other one: other users, tagged, shared from another tailnet | needs approval | needs approval |
+
+**Be plain about what this means:** each trusted device, and whoever holds one unlocked, gets an interactive shell, file browser access (within `FLEET_FILES_ROOT`), VNC screen proxy access, shared clipboard access, and power actions running as the macOS user hosting Fleet. Restrict tailnet access tightly with Tailscale ACLs and never expose Fleet to the public internet.
 
 ---
 
@@ -14,13 +20,27 @@ Fleet has **no login screen or user authentication by design**. Trust is enforce
 - Fleet binds **only** to `127.0.0.1` and/or auto-detected Tailscale interface IPs (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) on `FLEET_PORT` (default `4848`).
 - `FLEET_HOST` accepts an optional comma-separated override list of bind addresses; every address is validated by `isAllowedBindAddress()` and non-Tailscale/non-loopback addresses (including `0.0.0.0`, `::`, LAN IPs, and hostnames) are rejected at startup.
 
-### 2. Client IP Guard
-- Every HTTP request and WebSocket upgrade checks the peer socket address. Only loopback (`127.0.0.0/8`, `::1`) and Tailscale CGNAT/ULA ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) get any further.
-- Of the Tailscale addresses, only those of the four devices are permitted, IPv4 and IPv6. The rest of the tailnet gets `403`, and the log names the address.
-- A machine counts as one of the four if its **Tailscale machine name** says so and it belongs to the same Tailscale user as the Mac mini, or has a tag. The host name that a machine reports itself does not count, and nothing takes the place of the Mac mini.
-- Machines shared into your tailnet from another one never count, whatever their name.
-- When Tailscale does not answer, the last known addresses stay valid.
-- **Locked out after renaming a device?** Give it back a name with "mac mini", "macbook air", "ipad" or "iphone" in the Tailscale admin console. `http://127.0.0.1:4848` on the Mac mini always works.
+### 2. Device Identity and Approval
+
+**Who is asking**
+- Every HTTP request and WebSocket upgrade must come from loopback or a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Fleet then asks the local Tailscale daemon, with `tailscale whois`, which device has that address. WireGuard only accepts packets from an address that are signed with the key of its device, so the address cannot be forged from another machine.
+- A device is its **node ID plus node key**, in its tailnet. Host names, DNS names and everything else that a device can choose are shown, but never compared. A new key needs a new approval, and an address that moves to another device takes no trust along.
+- An answer is used for a quarter of a second, so that a page with many files does not start as many programs. No answer, a late one or a strange one means `503`.
+- `X-Forwarded-For` counts only when the connection comes from loopback, where Tailscale Serve is, and only if it holds exactly one Tailscale address. Serve replaces whatever the client sent. On direct connections it is ignored.
+- `Tailscale-User-*` and other identity headers are **never** used. They name a user and not a device, and any local program can send them.
+- A loopback request without a forwarded address is the Mac mini itself. It needs a loopback `Host`, and must not carry other traces of a proxy.
+
+**Why port `4848` also listens on the Tailscale address:** both ways lead to the same check, and the direct one is the stronger, as no header is involved. It also keeps Fleet reachable while Serve is off. To use HTTPS only, install with `FLEET_HOST=127.0.0.1`.
+
+**Approval**
+- An unknown device sees a page without scripts that says nothing about Fleet but a pairing code: six random characters, valid for ten minutes, replaced after five wrong tries. A device gets ten codes an hour, and a trusted one may try ten codes a minute. Only opening the page asks for approval; requests that another website makes in the background do not.
+- The code proves that the entry in Settings is the device in front of you. Fleet warns when a waiting device has the name of a trusted one, apart from a number at the end, or an approved one comes back with another key.
+- Only trusted devices can see, approve, deny or revoke, or change who is trusted. A denied device cannot ask again for an hour, also not with a new key.
+- An approval lets a device **use** Fleet. It never becomes one of the Macs that Fleet connects to: SSH, files and the Screen Sharing password only go to machines of your own Tailscale user, whatever others are called.
+- **Revoking** closes the WebSockets, shells, screens and transfers of the device at once. Fleet also checks every open connection again about twice a minute, and ends it when its device was removed from the tailnet, has a new key or has expired, or when Tailscale stays silent twice in a row.
+- Approvals are in `~/Library/Application Support/fleet/trust.json` (mode `0600`, replaced in one step). If the file cannot be read, nobody but the Mac mini gets in. If a revocation cannot be written, it counts all the same: Fleet empties the file, so that a restart does not bring the approval back, and tries again.
+- The log has a line for each request, approval, denial, revocation and change of mode, without the codes.
+- **Locked out?** `http://127.0.0.1:4848` on the Mac mini always works.
 
 ### 3. Origin & Host Header Checks
 - The server validates the `Host` header against known local/Tailscale hosts (rejecting unknown `Host` values to defend against DNS rebinding).
@@ -56,7 +76,7 @@ Fleet has **no login screen or user authentication by design**. Trust is enforce
 - **Never enable Tailscale Funnel** for Fleet — Funnel exposes local services to the public internet, which would expose an unauthenticated shell on this machine.
 
 ### 8. Tailscale ACL Suggestion
-Fleet refuses other devices by itself. As a second layer, restrict port `4848` and `8443` on the Mac mini so only your 4 Apple devices can connect. In the Tailscale admin console Access Controls (HuJSON):
+Fleet refuses other devices by itself. As a second layer, restrict port `4848` and `8443` on the Mac mini to the devices that should use it. In the Tailscale admin console Access Controls (HuJSON):
 ```json
 {
   "acls": [
@@ -73,7 +93,7 @@ Fleet refuses other devices by itself. As a second layer, restrict port `4848` a
   ]
 }
 ```
-Replace tags with your own Tailscale device tags or explicit user/device grants, and ensure no guests or shared nodes are in `src`.
+Replace the tags with your own, or with explicit users. A tagged device belongs to no user, so Fleet asks for its approval.
 
 ### 9. SSH Keys for the MacBook Air
 - Enable **Remote Login** on the MacBook Air (*System Settings → General → Sharing → Remote Login*), restricted to your macOS user account.
@@ -115,7 +135,11 @@ These are accepted on purpose. Each needs access that already gives as much, or 
 - **Plain HTTP on port `4848`** is encrypted by Tailscale between devices, but the browser treats the page as insecure. Prefer the HTTPS address, and cover both ports in the ACLs.
 - **Files on the MacBook Air:** a shell cannot check and open a path in one step. Someone who can already change files in that account could swap a folder in between. The same holds for the last step of an upload on the Mac mini.
 - **SSH host keys** are trusted on first use (`accept-new`). Connect once by hand and compare the key if that matters to you.
-- **Your own Tailscale account:** whoever can rename or add machines there can make one count as a fleet device. Protect the account with a second factor.
+- **Your own Tailscale account:** in the default mode, whoever can sign in to it, or administers the tailnet, can add a device that Fleet trusts. Protect the account with a second factor, turn on device approval or Tailnet Lock, or choose *Approved only*.
+- **The waiting list** holds 20 devices, and 5 of one user. Somebody with that many machines on your tailnet can keep others from asking for ten minutes. Trusted devices notice nothing.
+- **Tailscale itself** vouches for every identity. Fleet cannot notice a control server or a local daemon that lies.
+- **A copied device key:** someone who takes the Tailscale state file off a trusted device is that device for Tailscale, and so for Fleet. Remove the machine in the Tailscale console if one is lost.
+- **After a revocation,** `tmux` sessions and `nohup` jobs that the device started go on, and so does whatever it changed on the Macs. It had a shell: check `~/.ssh/authorized_keys` and login items if you no longer trust its owner.
 - **Actions per minute** are limited for apps, agents and messages only. A shell can do the rest anyway. A program on the Mac mini can claim another client address, but has the same rights already.
 - **Processes of other macOS accounts** show up in the process list, as they do in `ps`, with secrets in their arguments masked. The folder and branch of an agent are shown even outside `FLEET_FILES_ROOT`, but cannot be opened there.
 - **Agents are recognised by program name.** A script called `codex.js` counts as Codex. The list shows the full command, and nothing is stopped without a confirmation.
@@ -123,7 +147,7 @@ These are accepted on purpose. Each needs access that already gives as much, or 
 - **New uploads** can be read by other accounts on that Mac if their folder can (mode `0644`, the usual default). Logs are in `~/Library`, which macOS keeps private.
 - **Learned network addresses** come from the local network and could be forged there. The worst result is a wake packet for the wrong machine; hardware addresses you added are never dropped.
 - **Upload space:** one upload is limited to 10 GB, but there is no limit for all uploads together.
-- **Watch mode and private clipboard items** protect against mistakes, not against a hostile device on the tailnet, which could open a shell anyway.
+- **Watch mode and private clipboard items** protect against mistakes, not against a hostile device among the trusted ones, which could open a shell anyway.
 - **Stopping a process:** macOS cannot check and signal a process in one step. A PID reused within the milliseconds in between would get the signal.
 - **Messages to T3 Code** make an agent act with the rights that its thread has. A device that can reach Fleet could do as much in the shell.
 - **PDF previews** rely on the browser's own viewer, because it does not work in a sandbox.
@@ -182,7 +206,7 @@ Run these on the Mac mini after starting Fleet to verify each control:
    ```bash
    curl -i -H 'X-Forwarded-For: 100.127.255.254' http://127.0.0.1:4848/api/health
    ```
-   Expect `403`. (Any Tailscale address that is not one of the four devices will do.)
+   Expect `503` and `identity_unknown`, as Tailscale knows no such device. From a real device that is not trusted, expect the page *Waiting for approval*, and `403` with `approval_required` from `/api/health`.
 
 8. **Confirm Tailscale Serve exposes only the Fleet port on the tailnet (no public internet access, port 443 untouched):**
    ```bash

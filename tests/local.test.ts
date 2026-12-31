@@ -313,6 +313,7 @@ describe("traffic", () => {
     DNSName: "your-macbook-air.tailnet.ts.net.",
     HostName: "x",
     OS: "macOS",
+    UserID: 1,
     Online: true,
     Active: true,
     TailscaleIPs: ["100.64.0.2"],
@@ -327,6 +328,7 @@ describe("traffic", () => {
     Self: {
       DNSName: "your-mac-mini.tailnet.ts.net.",
       OS: "macOS",
+      UserID: 1,
       Online: true,
       TailscaleIPs: ["100.64.0.1"],
     },

@@ -5,10 +5,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { CodingAgentSession, ServerEvent, SystemTelemetry, T3Thread } from "../shared/types.ts";
+import type {
+  CodingAgentSession,
+  ServerEvent,
+  SystemTelemetry,
+  T3Thread,
+  TrustState,
+} from "../shared/types.ts";
 import { findBrowser, openPage, type Page } from "./support/browser.ts";
 import { serveFakeFleet } from "./support/fake-fleet.ts";
 
+const known = { id: "n1", name: "iphone", os: "iOS" };
+const waiting = {
+  login: "guest@example.com",
+  tagged: false,
+  tailnet: "tailnet.ts.net",
+  address: "100.64.0.20",
+};
+const trust: TrustState = {
+  mode: "owner",
+  thisDevice: "n1",
+  pending: [
+    ...[{ ...known, ...waiting, id: "n2", firstSeen: "2026-01-01T00:00:00Z", warning: "same-name" as const }],
+  ],
+  approved: [],
+  owned: [{ ...known, address: "100.64.0.9", online: true }],
+};
 const browser = findBrowser();
 const CMD = "ffe9";
 const SECRET = "made-up-password";
@@ -137,6 +159,18 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
         ],
         "/api/agents/stop": (body) => ({ ok: true, running: !JSON.parse(body).force }),
         "/api/t3/message": () => delivery,
+        "/api/trust": () => trust,
+        "/api/trust/approve": (body) => {
+          const { id, code } = JSON.parse(body) as { id: string; code: string };
+          if (code !== "ABC-234") return new Error("This is not the code");
+          const { login, os, name } = trust.pending.find((device) => device.id === id)!;
+          const approvedAt = "2026-01-01T00:00:00Z";
+          trust.pending = [];
+          trust.approved = [{ id, name, os, login, approvedAt, approvedBy: "iphone", active: true }];
+          return { ok: true };
+        },
+        "/api/trust/revoke": () => ((trust.approved = []), { ok: true }),
+        "/api/trust/mode": (body) => ((trust.mode = JSON.parse(body).mode), { ok: true }),
       },
     });
     ({ page, close } = await openPage(browser!));
@@ -914,5 +948,51 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
       fleet.screen.buttons.splice(0).map((change) => change.split("@")[0]),
       ["1", "0", "4", "0"],
     );
+  });
+
+  test("approves a waiting device with its code, and revokes it after a question", async () => {
+    await page.run(`location.hash = "#fleet"`);
+    const gear = `[...document.querySelectorAll('a[href="#settings"]')].find((e) => e.checkVisibility())`;
+    fleet.push({ type: "trust", pending: 1 });
+    await page.until(
+      `${gear}?.ariaLabel === "Settings. 1 waiting for approval" && ${gear}.querySelector("i")`,
+    );
+    await page.run(`${gear}.click()`);
+    await page.until(`document.querySelector("h1").textContent === "Settings"`);
+    await page.until(`document.querySelector(".settings")?.textContent.includes("has almost the same name")`);
+    const type = async (text: string) => {
+      await page.run(
+        `document.querySelector("dialog input").focus(); document.querySelector("dialog input").select()`,
+      );
+      await page.send("Input.insertText", { text });
+      await page.run(`document.querySelector("dialog .primary").click()`); // The row has a button of this name too.
+    };
+    await page.click("Approve iphone");
+    await type("zzz999");
+    await page.until(`document.querySelector("dialog [role=alert]")?.textContent.includes("not the code")`);
+    await type("abc-234");
+    await page.until(
+      `!document.querySelector("dialog") && document.querySelector("[aria-label='Revoke iphone']")`,
+    );
+    assert.ok(!fleet.requests.some((r) => r.startsWith("/api/trust/revoke")));
+    await page.click("Revoke iphone");
+    await page.run(
+      `[...document.querySelectorAll("dialog button")].find((b) => b.textContent === "Revoke").click()`,
+    );
+    await requested('/api/trust/revoke {"id":"n2"}');
+    await page.until(`!document.querySelector("[aria-label='Revoke iphone']")`);
+    await page.click("Approved only");
+    await page.click("Cancel");
+    assert.ok(!fleet.requests.some((r) => r.startsWith("/api/trust/mode")));
+    await page.click("Approved only");
+    await page.click("Require approval");
+    await requested('/api/trust/mode {"mode":"approved-only"}');
+  });
+
+  test("gives way to the page of the server once the device is no longer trusted", async () => {
+    fleet.refused = "<title>Waiting</title>Waiting for approval";
+    fleet.drop();
+    await page.until(`document.title === "Waiting"`);
+    fleet.refused = "";
   });
 });

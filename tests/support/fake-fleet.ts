@@ -32,7 +32,7 @@ export async function serveFakeFleet(
   events: ServerEvent[] = [],
   options: {
     appIcon?: (bundleId: string) => Promise<Buffer>;
-    /** Answers by path, besides the usual ones. */
+    /** Answers by path, besides the usual ones. An error becomes one of the server. */
     answers?: Record<string, (body: string) => unknown>;
   } = {},
 ) {
@@ -45,6 +45,11 @@ export async function serveFakeFleet(
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     const path = req.url!.split("?")[0]!;
+    if (fleet.refused) {
+      if (path === "/") return void res.setHeader("Content-Type", "text/html").end(fleet.refused);
+      res.writeHead(403).end(JSON.stringify({ error: "Refused", code: "approval_required" }));
+      return;
+    }
     if (path.startsWith("/api/")) {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -63,7 +68,10 @@ export async function serveFakeFleet(
         "/api/files": { deviceId: "mac-mini", root: "/", path: "/", parent: null, entries: [] },
       };
       const answer = (await options.answers?.[path]?.(body)) ?? answers[path] ?? { ok: true };
-      res.setHeader("Content-Type", "application/json").end(JSON.stringify(answer));
+      if (answer instanceof Error) res.statusCode = 400;
+      res
+        .setHeader("Content-Type", "application/json")
+        .end(JSON.stringify(answer instanceof Error ? { error: answer.message, code: "error" } : answer));
       return;
     }
     try {
@@ -118,6 +126,12 @@ export async function serveFakeFleet(
     terminal: undefined as WebSocket | undefined,
     /** Holds back new terminals while it waits. */
     terminalReady: undefined as Promise<void> | undefined,
+    /** Set to a page, it is all that anyone gets, as for a device without approval. */
+    refused: "",
+    /** Ends the connections of the open pages. */
+    drop() {
+      for (const socket of viewers) socket.terminate();
+    },
     /** How many pages are connected. */
     get watching() {
       return [...viewers].filter((socket) => socket.readyState === socket.OPEN).length;

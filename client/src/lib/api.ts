@@ -17,3 +17,14 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Loads the page again when this device is no longer trusted. The server then sends one that explains it. */
+export async function leaveIfRefused(): Promise<void> {
+  try {
+    const response = await fetch("/api/health");
+    if (response.status === 403 && ((await response.json()) as ApiError).code === "approval_required")
+      location.reload();
+  } catch {
+    // The server is not there.
+  }
+}

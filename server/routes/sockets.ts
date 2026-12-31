@@ -5,14 +5,16 @@ import type { EventHub } from "../services/event-hub.ts";
 import { clampSize, openTerminal, parseSessionName } from "../services/terminal.ts";
 import { proxyVnc } from "../services/vnc.ts";
 import type { Network } from "../tailscale/network.ts";
+import type { Client } from "../trust/trust.ts";
 
 type Connect = (ws: WebSocket) => void;
 
 /** Checks a WebSocket request before the handshake and returns what to do after it. */
 export function socketRoutes(network: Network, hub: EventHub) {
-  const routes: Record<string, (query: URLSearchParams, client: string) => Promise<Connect>> = {
+  const routes: Record<string, (query: URLSearchParams, client: Client) => Promise<Connect>> = {
     "/ws/events": async (_query, client) => {
-      const source = network.deviceForIp(client)?.name ?? "Unknown device";
+      const source =
+        (client.node ? network.deviceForNode(client.node.id) : network.hostDevice)?.name ?? client.name;
       return (ws) => hub.connect(ws, source);
     },
 
@@ -44,7 +46,7 @@ export function socketRoutes(network: Network, hub: EventHub) {
     },
   };
 
-  return (pathname: string, query: URLSearchParams, client: string): Promise<Connect> => {
+  return (pathname: string, query: URLSearchParams, client: Client): Promise<Connect> => {
     const route = Object.hasOwn(routes, pathname) ? routes[pathname] : undefined;
     if (!route) throw new HttpError("Not found", "not_found", 404);
     return route(query, client);

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "../lib/errors.ts";
+import type { Client } from "../trust/trust.ts";
 
 export interface ApiRequest {
   req: IncomingMessage;
@@ -7,8 +8,8 @@ export interface ApiRequest {
   query: URLSearchParams;
   /** The ":id" part of the route, empty for routes without one. */
   id: string;
-  /** Address of the device that sent the request. */
-  client: string;
+  /** The device that sent the request. */
+  client: Client;
 }
 
 /**

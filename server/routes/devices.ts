@@ -13,7 +13,7 @@ export function deviceRoutes(network: Network, live: LiveData): Routes {
         status: "ok",
         version: config.version,
         hostDevice: network.hostDevice.id,
-        clientDevice: network.deviceForIp(client)?.id ?? null,
+        clientDevice: (client.node ? network.deviceForNode(client.node.id) : network.hostDevice)?.id ?? null,
         uptimeSeconds: Math.floor(process.uptime()),
       }) satisfies HealthResponse,
 
@@ -29,7 +29,7 @@ export function deviceRoutes(network: Network, live: LiveData): Routes {
 
     "POST /api/power": async ({ req, client }) => {
       const { deviceId, action } = parsePowerRequest(await readJson(req));
-      console.log(`power: ${action} on ${deviceId} requested by ${client}`);
+      console.log(`power: ${action} on ${deviceId} requested by ${client.address}`);
       const message = await runPowerAction(await network.mac(deviceId), action);
       return { ok: true, message } satisfies PowerResponse;
     },

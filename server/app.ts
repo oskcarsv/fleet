@@ -5,6 +5,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { extname } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { LiveData } from "./collectors/live-data.ts";
@@ -22,6 +23,7 @@ import { deviceRoutes } from "./routes/devices.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { createRouter } from "./routes/router.ts";
 import { socketRoutes } from "./routes/sockets.ts";
+import { trustRoutes } from "./routes/trust.ts";
 import { workRoutes } from "./routes/work.ts";
 import { AppControl } from "./services/app-control.ts";
 import { AppIcons } from "./services/app-icons.ts";
@@ -30,6 +32,10 @@ import { macPasteboard, type Pasteboard } from "./services/pasteboard.ts";
 import { ProcessControl } from "./services/process-control.ts";
 import { endTerminals } from "./services/terminal.ts";
 import { Network } from "./tailscale/network.ts";
+import { WhoIs, type WhoisCommand } from "./trust/identity.ts";
+import { TrustStore } from "./trust/store.ts";
+import { ApprovalRequired, Trust } from "./trust/trust.ts";
+import { sendWaitingPage } from "./trust/waiting-page.ts";
 
 const HEARTBEAT_MS = 25_000;
 const IDLE_BODY_MS = 120_000;
@@ -48,11 +54,26 @@ export interface FleetApp {
 
 export interface AppOptions {
   network?: Network;
+  whois?: WhoisCommand;
   pasteboard?: Pasteboard;
   apps?: AppControl;
   processes?: ProcessControl;
   clientDir?: string;
   idleBodyMs?: number;
+}
+
+/**
+ * Whether a person has opened this address. Programs and scripts get an error instead, and so do
+ * images and frames of other websites. Browsers send the "sec-" headers over HTTPS only.
+ */
+function wantsPage(req: IncomingMessage): boolean {
+  const { method, headers } = req;
+  if (method !== "GET" || !headers.accept?.includes("text/html")) return false;
+  // Fleet's service worker passes page loads on as requests of its own.
+  const fromHere = headers["sec-fetch-site"] === "same-origin";
+  if (!fromHere && (headers["sec-fetch-dest"] ?? "document") !== "document") return false;
+  const { pathname } = parseUrl(req);
+  return !/^\/(api|ws)(\/|$)/.test(pathname) && !extname(pathname);
 }
 
 export function createApp(options: AppOptions = {}): FleetApp {
@@ -63,12 +84,14 @@ export function createApp(options: AppOptions = {}): FleetApp {
     idleBodyMs = IDLE_BODY_MS,
   } = options;
   const network = options.network ?? new Network();
+  const trust = new Trust(network, new WhoIs(options.whois), new TrustStore());
   const live = new LiveData(network);
   const processes = options.processes ?? new ProcessControl(live.agents.sample);
-  const hub = new EventHub(network, live, pasteboard);
+  const hub = new EventHub(network, live, pasteboard, trust);
   const findRoute = createRouter(
     deviceRoutes(network, live),
     agentRoutes(live, hub, apps, processes),
+    trustRoutes(trust),
     workRoutes(network),
     appIconRoutes(new AppIcons()),
     fileRoutes(network),
@@ -82,7 +105,12 @@ export function createApp(options: AppOptions = {}): FleetApp {
   async function handle(req: IncomingMessage, res: ServerResponse) {
     setSecurityHeaders(res);
     try {
-      const client = await authorize(req, network, "http");
+      const client = await authorize(req, network, trust, "http");
+      if (req.socket.destroyed) return; // It has emitted "close" already.
+      res.once(
+        "close",
+        trust.open(client, () => req.socket.destroy()),
+      );
       const { pathname, searchParams: query } = parseUrl(req);
       const method = req.method === "HEAD" ? "GET" : req.method;
       if (method !== "GET") limitIdleBody(req, idleBodyMs);
@@ -96,14 +124,21 @@ export function createApp(options: AppOptions = {}): FleetApp {
         throw new HttpError("Method not allowed", "method_not_allowed", 405);
       }
     } catch (error) {
-      sendError(req, res, error);
+      if (error instanceof ApprovalRequired && wantsPage(req)) {
+        sendWaitingPage(res, error.node, trust.ask(error));
+      } else sendError(req, res, error);
     }
   }
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     socket.on("error", () => socket.destroy());
     try {
-      const client = await authorize(req, network, "websocket");
+      const client = await authorize(req, network, trust, "websocket");
+      if (socket.destroyed) return;
+      socket.once(
+        "close",
+        trust.open(client, () => socket.destroy()),
+      );
       const { pathname, searchParams: query } = parseUrl(req);
       const connect = await findSocket(pathname, query, client);
       wss.handleUpgrade(req, socket, head, (ws) => {
@@ -138,6 +173,7 @@ export function createApp(options: AppOptions = {}): FleetApp {
           if (!alive.delete(ws)) ws.terminate();
           else ws.ping();
         }
+        void trust.recheck();
       }, HEARTBEAT_MS);
     },
     async stop() {

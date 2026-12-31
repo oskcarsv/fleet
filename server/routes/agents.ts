@@ -21,10 +21,10 @@ export function agentRoutes(
     "GET /api/t3": () => live.t3(),
 
     "POST /api/agents/stop": async ({ req, client }) => {
-      limit.take(client);
+      limit.take(client.key);
       const request = parseStopRequest(await readJson(req));
       const how = request.force ? "forced end" : "stop";
-      console.log(`agents: ${how} of process ${request.id} requested by ${client}`);
+      console.log(`agents: ${how} of process ${request.id} requested by ${client.address}`);
       try {
         return await processes.stop(request);
       } finally {
@@ -33,16 +33,16 @@ export function agentRoutes(
     },
 
     "POST /api/apps": async ({ req, client }) => {
-      limit.take(client);
+      limit.take(client.key);
       const request = parseAppRequest(await readJson(req));
-      console.log(`apps: ${request.action} of ${request.bundleId} requested by ${client}`);
+      console.log(`apps: ${request.action} of ${request.bundleId} requested by ${client.address}`);
       return apps.act(request);
     },
 
     "POST /api/t3/message": async ({ req, client }) => {
-      limit.take(client);
+      limit.take(client.key);
       const request = parseMessageRequest(await readJson(req, 256 * 1024));
-      console.log(`t3: message to ${request.threadId} requested by ${client}`);
+      console.log(`t3: message to ${request.threadId} requested by ${client.address}`);
       await sendT3Message(request, await live.t3());
       hub.refreshThreads();
       return { ok: true };

@@ -1,7 +1,8 @@
 import type { DeviceId } from "../../../shared/types.ts";
 import { isDevice } from "./devices.ts";
 
-export const pages = ["Fleet", "Screen", "Terminal", "Files", "Agents"] as const;
+export const tabs = ["Fleet", "Screen", "Terminal", "Files", "Agents"] as const;
+const pages = [...tabs, "Settings"] as const;
 export type Page = (typeof pages)[number];
 
 function decodeFolder(segment?: string): string | undefined {

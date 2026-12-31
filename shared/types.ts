@@ -218,6 +218,14 @@ export interface MacClipboard {
  * GET  /api/app-icon/:bundleId                      -> image/png
  *      (only apps that Fleet knows, installed on the host)
  * GET  /api/services                                -> LocalService[]
+ * GET  /api/trust                                   -> TrustState
+ * POST /api/trust/approve      (ApproveRequest)     -> { ok: true }
+ * POST /api/trust/deny         ({ id })             -> { ok: true }
+ * POST /api/trust/revoke       ({ id })             -> { ok: true }
+ * POST /api/trust/mode         ({ mode })           -> { ok: true }
+ *
+ * A device that is not trusted gets 403 "approval_required" from all of these,
+ * and a page with its pairing code instead of the app.
  *
  * WebSockets (same origin):
  * /ws/events    JSON text: ServerEvent down, ClientEvent up
@@ -228,6 +236,56 @@ export interface MacClipboard {
  *               raw PTY bytes, text frames are JSON TerminalServerMessage
  * /ws/vnc?device=ID   raw binary RFB passthrough
  * ------------------------------------------------------------------ */
+
+/** owner: the devices of the user who owns the host, and approved ones. approved-only: just the latter. */
+export type TrustMode = "owner" | "approved-only";
+
+interface KnownDevice {
+  /** The stable ID of the machine in Tailscale. */
+  id: string;
+  name: string;
+  os: string;
+}
+
+export interface OwnedDevice extends KnownDevice {
+  address: string;
+  online: boolean;
+}
+
+export interface PendingDevice extends KnownDevice {
+  /** Empty for a tagged machine. */
+  login: string;
+  tagged: boolean;
+  tailnet: string;
+  address: string;
+  firstSeen: string;
+  /** key-changed: approved before, with another key. same-name: a trusted device has this name too, or one that differs in the final number. */
+  warning: "key-changed" | "same-name" | null;
+}
+
+export interface ApprovedDevice extends KnownDevice {
+  login: string;
+  approvedAt: string;
+  approvedBy: string;
+  /** False after the host has moved to another tailnet. */
+  active: boolean;
+}
+
+export interface TrustState {
+  mode: TrustMode;
+  /** Null for the host itself. */
+  thisDevice: string | null;
+  pending: PendingDevice[];
+  approved: ApprovedDevice[];
+  /** Trusted without an approval, because they belong to the owner of the host. */
+  owned: OwnedDevice[];
+}
+
+export interface ApproveRequest {
+  id: string;
+  /** What the waiting device shows. */
+  code: string;
+}
 
 export interface ApiError {
   error: string;
@@ -326,6 +384,8 @@ export type ServerEvent =
   | { type: "t3"; t3: T3State }
   | { type: "traffic"; traffic: TrafficState }
   | { type: "clipboard"; clipboard: ClipboardState }
+  /** Sent when a list of trusted or waiting devices has changed. */
+  | { type: "trust"; pending: number }
   | { type: "error"; message: string };
 
 export type ClientEvent =

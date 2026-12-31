@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import type { WebSocket } from "ws";
 import type { LiveData } from "../server/collectors/live-data.ts";
+import type { Trust } from "../server/trust/trust.ts";
 import type { FleetDevice, ServerEvent, SystemTelemetry } from "../shared/types.ts";
 
 const base = await mkdtemp(join(tmpdir(), "fleet-live-"));
@@ -22,7 +23,7 @@ describe("latency", () => {
     online = true;
     answers: ((latency: number | null) => void)[] = [];
     override async status() {
-      const node = { OS: "macOS", LastSeen: "2026-01-01T00:00:00Z" };
+      const node = { OS: "macOS", UserID: 1, LastSeen: "2026-01-01T00:00:00Z" };
       return {
         BackendState: "Running",
         Self: { ...node, DNSName: "mac-mini.tailnet.ts.net.", TailscaleIPs: ["100.64.0.1"], Online: true },
@@ -78,43 +79,6 @@ describe("latency", () => {
   });
 });
 
-describe("addresses that may connect", () => {
-  class FakeNetwork extends Network {
-    peers: Record<string, object> = {};
-    answers = true;
-    override async status() {
-      if (!this.answers) return null;
-      const Self = { DNSName: "mac-mini.tailnet.ts.net.", TailscaleIPs: ["100.64.0.1", "fd7a:115c:a1e0::1"] };
-      return { BackendState: "Running", MagicDNSSuffix: "tailnet.ts.net", Self, Peer: this.peers };
-    }
-  }
-  const phone = { DNSName: "iphone.tailnet.ts.net.", TailscaleIPs: ["100.64.0.9", "fd7a:115c:a1e0::9"] };
-
-  test("stay valid while Tailscale does not answer", async () => {
-    const network = new FakeNetwork();
-    network.peers = { phone };
-    await network.refresh();
-    network.answers = false;
-    await network.refresh(true);
-    assert.deepEqual(network.selfIps, ["100.64.0.1", "fd7a:115c:a1e0::1"]);
-    assert.equal(network.selfDnsName, "mac-mini.tailnet.ts.net");
-    assert.equal(await network.admits("100.64.0.9"), true);
-    assert.equal(network.deviceForIp("FD7A:115C:A1E0::9")?.id, "iphone");
-    assert.equal(network.deviceForIp("fd7a:115c:a1e0::1")?.id, "mac-mini");
-  });
-
-  test("belong to the four devices, also to one that has just joined", async (t) => {
-    const refusals = t.mock.method(console, "error", () => {});
-    const network = new FakeNetwork();
-    assert.equal(await network.admits("127.0.0.1"), true);
-    network.peers = { phone, server: { DNSName: "server.tailnet.ts.net.", TailscaleIPs: ["100.64.0.50"] } };
-    assert.equal(await network.admits("::ffff:100.64.0.9"), true);
-    for (let i = 0; i < 2; i++) assert.equal(await network.admits("100.64.0.50"), false);
-    assert.equal(network.deviceForIp("100.64.0.50"), null);
-    assert.equal(refusals.mock.callCount(), 1);
-  });
-});
-
 describe("telemetry for new viewers", () => {
   const mac = { id: "macbook-air", online: true, isHost: false, supportsTelemetry: true } as FleetDevice;
   class Viewer extends EventEmitter {
@@ -155,6 +119,7 @@ describe("telemetry for new viewers", () => {
         write: async () => {},
         inspect: async () => ({ change: "", concealed: false }),
       },
+      { pendingCount: 0 } as Trust,
     );
     const connect = () => {
       const viewer = new Viewer();

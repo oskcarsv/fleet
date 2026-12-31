@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. Fleet stays small on purpose: one dashboard for four Apple devices on a private tailnet. Changes that add logins for several users, cloud relays, analytics or support for other platforms are out of scope. [AGENTS.md](./AGENTS.md) holds the rules that every change follows, and [SPEC.md](./SPEC.md) says what Fleet does.
+Thanks for helping. Fleet stays small on purpose: one dashboard for a few Apple devices on a private tailnet. Changes that add logins for several users, cloud relays, analytics or support for other platforms are out of scope. [AGENTS.md](./AGENTS.md) holds the rules that every change follows, and [SPEC.md](./SPEC.md) says what Fleet does.
 
 ## Set up
 
@@ -34,6 +34,7 @@ npm run build
 | `server/collectors/` | Read-only data: telemetry, agents, T3 Code, services, traffic, tmux |
 | `server/services/` | What acts or keeps a connection: files, clipboard, power, terminal, tmux, screen, apps, processes, T3 Code messages, live events |
 | `server/security/` | IP rules and the path jail |
+| `server/trust/` | Who may use Fleet: identity from Tailscale, approvals, open sessions, the waiting page |
 | `server/tailscale/` | The Tailscale command line and its output |
 | `server/http/`, `server/lib/` | Request guard and responses; configuration, processes, SSH, rate limit, errors |
 | `client/src/features/` | One folder per area of the app |
@@ -49,7 +50,7 @@ Anyone who reaches Fleet can open a shell, so please read [ops/SECURITY_CHECKLIS
 
 - Start programs with an argument list, never through a shell string. Where a shell is unavoidable, as over SSH, quote every value with `shellQuote`.
 - Resolve every path from a request with `resolveJailedPath`, or with the scripts in `remote-scripts.ts` for the other Mac.
-- New routes go through `authorize` like all others. Changes to state use `POST`.
+- New routes go through `authorize` like all others. Decide by `client.trust` or `client.key`, never by a name or a header. Changes to state use `POST`.
 - Throw `HttpError` for messages that a user may see. Everything else is logged and reported as a generic error.
 - Never log or store clipboard text, typed keys or passwords.
 

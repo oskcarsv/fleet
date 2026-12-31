@@ -5,10 +5,12 @@ import { LoadBoundary } from "./components/LoadBoundary";
 import { DeviceMenu } from "./components/DeviceMenu";
 import { Navigation } from "./components/Navigation";
 import { OnlyOn } from "./components/OnlyOn";
+import { SettingsLink } from "./components/SettingsLink";
 import { ThemeButton, useAppearance } from "./components/ThemeButton";
 import { Agents } from "./features/agents/Agents";
 import { Files } from "./features/files/Files";
 import { Overview } from "./features/overview/Overview";
+import { Settings } from "./features/settings/Settings";
 import { useDarkTheme } from "./hooks/useDarkTheme";
 import { useFleet } from "./hooks/useFleet";
 import { useRoute } from "./hooks/useRoute";
@@ -29,7 +31,12 @@ export function App() {
   const theme = useAppearance();
   useViewport();
 
-  const themeButton = <ThemeButton {...theme} />;
+  const buttons = (
+    <>
+      <SettingsLink current={page === "Settings"} pending={fleet.trust?.pending ?? 0} />
+      <ThemeButton {...theme} />
+    </>
+  );
   const session = page === "Screen" || page === "Terminal";
   const onlyMacs = (
     <OnlyOn devices={Object.keys(macNames) as MacId[]} choose={openDevice}>
@@ -40,14 +47,16 @@ export function App() {
     <>
       <Feedback />
       <Navigation current={page} status={fleet.status} host={host}>
-        {themeButton}
+        {buttons}
       </Navigation>
       <main className={session ? "session" : ""}>
         <div className="content">
           <header>
             <h1>{page}</h1>
-            <DeviceMenu devices={fleet.devices} selected={device} choose={openDevice} />
-            {themeButton}
+            {page !== "Settings" && (
+              <DeviceMenu devices={fleet.devices} selected={device} choose={openDevice} />
+            )}
+            {buttons}
           </header>
           {fleet.status !== "Live" && <small role="status">{fleet.status}</small>}
           {fleet.notice && (
@@ -61,6 +70,7 @@ export function App() {
           <LoadBoundary key={page}>
             {page === "Fleet" && <Overview {...fleet} selected={device} />}
             {page === "Agents" && <Agents {...fleet} selected={device} choose={openDevice} />}
+            {page === "Settings" && <Settings changed={fleet.trust} />}
             {page === "Files" && (
               <Files {...fleet} device={mac}>
                 {onlyMacs}

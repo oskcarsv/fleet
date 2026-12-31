@@ -13,7 +13,7 @@ export function workRoutes(network: Network): Routes {
     "POST /api/tmux/kill": async ({ req, client }) => {
       const { deviceId, session } = parseKillRequest(await readJson(req));
       const device = await network.mac(deviceId);
-      console.log(`tmux: kill of a session on ${device.id} requested by ${client}`);
+      console.log(`tmux: kill of a session on ${device.id} requested by ${client.address}`);
       await killTmuxSession(device, session);
       return { ok: true };
     },

@@ -8,7 +8,9 @@ build/
 *.bak
 coverage/
 
-# Local Fleet settings (network addresses). They normally live outside the repository.
+# Local Fleet settings and approved devices. They normally live outside the repository.
 config.json
 config.json.*.tmp
+trust.json
+trust.json.*.tmp
 .env.*

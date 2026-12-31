@@ -4,6 +4,7 @@ import type { LiveData } from "../collectors/live-data.ts";
 import { HttpError, publicCode, publicMessage } from "../lib/errors.ts";
 import { loadSettings, updateSettings } from "../lib/settings.ts";
 import type { Network } from "../tailscale/network.ts";
+import type { Trust } from "../trust/trust.ts";
 import type { Pasteboard } from "./pasteboard.ts";
 import { SharedClipboard } from "./shared-clipboard.ts";
 
@@ -22,14 +23,17 @@ export class EventHub {
   readonly clipboard: SharedClipboard;
   readonly #network: Network;
   readonly #live: LiveData;
+  readonly #trust: Trust;
   readonly #clients = new Set<WebSocket>();
   /** The last result per Mac, for clients that connect between two readings. */
   readonly #telemetry = new Map<DeviceId, { at: number; event: ServerEvent }>();
   readonly #timers: NodeJS.Timeout[] = [];
 
-  constructor(network: Network, live: LiveData, pasteboard: Pasteboard) {
+  constructor(network: Network, live: LiveData, pasteboard: Pasteboard, trust: Trust) {
     this.#network = network;
     this.#live = live;
+    this.#trust = trust;
+    trust.onChange = () => this.#broadcast(this.#waiting());
     this.clipboard = new SharedClipboard(pasteboard, (clipboard) =>
       this.#broadcast({ type: "clipboard", clipboard }),
     );
@@ -73,6 +77,7 @@ export class EventHub {
     // Without other viewers the list is an old one. A new one follows.
     if (!first) this.#send(ws, { type: "agents", agents: this.#live.agents.sessions });
     this.#send(ws, { type: "clipboard", clipboard: this.clipboard.state });
+    this.#send(ws, this.#waiting());
     for (const { at, event } of this.#telemetry.values()) {
       if (Math.abs(Date.now() - at) < RECENT_MS) this.#send(ws, event);
     }
@@ -86,6 +91,10 @@ export class EventHub {
       inBackground("refresh", this.#pushTelemetry(true));
       inBackground("refresh", this.#pushAgents());
     }
+  }
+
+  #waiting(): ServerEvent {
+    return { type: "trust", pending: this.#trust.pendingCount };
   }
 
   /** For changes that viewers should see at once. */

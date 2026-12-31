@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Bot, Folder, LayoutGrid, Monitor, SquareTerminal } from "lucide-react";
 import type { FleetDevice } from "../../../shared/types";
-import { pages, type Page } from "../lib/route";
+import { tabs, type Page } from "../lib/route";
 
 const icons = { Fleet: LayoutGrid, Screen: Monitor, Terminal: SquareTerminal, Files: Folder, Agents: Bot };
 
@@ -25,7 +25,7 @@ export function Navigation({ current, status, host, children }: Props) {
         </svg>
         Fleet
       </strong>
-      {pages.map((page) => {
+      {tabs.map((page) => {
         const Icon = icons[page];
         return (
           <a key={page} href={"#" + page.toLowerCase()} aria-current={current === page ? "page" : undefined}>
@@ -41,7 +41,7 @@ export function Navigation({ current, status, host, children }: Props) {
           </span>
           <small>{status}</small>
         </div>
-        {children}
+        <div className="row">{children}</div>
       </footer>
     </nav>
   );

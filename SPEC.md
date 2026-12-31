@@ -10,7 +10,7 @@
 | **iPad Air (M3)** | `your-ipad.tailnet.ts.net` | iOS | Tablet PWA client, file & clipboard peer |
 | **iPhone 17 Pro** | `your-iphone.tailnet.ts.net` | iOS | Primary mobile PWA client, file & clipboard peer |
 
-> Note: Device discovery must read live from `tailscale status --json` (fallback: `/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`) rather than hardcoding IPs, matching devices dynamically by DNSName (HostName only for the host itself) and owner while gracefully handling offline peers.
+> Note: Device discovery must read live from `tailscale status --json` (fallback: `/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`) rather than hardcoding IPs, matching devices dynamically by DNSName (HostName only for the host itself) while gracefully handling offline peers. This decides what is shown and which Macs Fleet connects to, limited to machines of the host's Tailscale user. Who may use Fleet is a separate question: see Module 7.
 
 ## 2. Visual Design & UX
 - **Aesthetic:** Quiet and monochrome, close to native Apple interfaces. Flat surfaces and thin borders; no gradients, glows or decoration.
@@ -78,6 +78,14 @@
 ### Module 6: Services
 - `GET /api/services` lists the HTTPS routes of `tailscale serve` and the development ports (3000–9999) that programs listen on, without the parts of macOS. Served ports open from any device; the others show their local address.
 
+### Module 7: Device Trust
+- Identity comes from `tailscale whois` for the address of the connection: node ID, node key, tailnet, owner. Names and headers never count.
+- `owner` (default) trusts the untagged devices of the host's Tailscale user in the same tailnet. `approved-only` trusts approved devices only. Loopback on the host is always trusted.
+- Other devices get a page with a pairing code instead of the app, and `403` with `approval_required` from the API.
+- **Settings → Devices:** waiting devices (*Approve* with the code, *Deny*), approved ones (*Revoke*), the owner's own ones (read only) and the mode. `GET /api/trust`, and `POST /api/trust/approve`, `/deny`, `/revoke` and `/mode`. The `trust` event says how many devices wait.
+- Revoking or losing trust ends the open connections of the device.
+- Approvals are kept in `trust.json` next to the local settings.
+
 ## 4. Directory Structure
 ```
 fleet/
@@ -91,10 +99,11 @@ fleet/
 │   ├── collectors/       # Telemetry, agents, T3 Code, services, traffic, tmux
 │   ├── services/         # Files, clipboard, power, wake, apps, processes, T3 messages, terminal, tmux, screen, live events
 │   ├── security/         # IP rules, path jail
+│   ├── trust/            # Who may use Fleet: identity, approvals, open sessions, waiting page
 │   ├── tailscale/        # CLI, status and serve parsing, device state
 │   └── lib/              # Configuration, settings, processes, SSH, rate limit, errors
 ├── client/src/
-│   ├── features/         # overview, activity, traffic, workspace, services, remote-screen, terminal, files, agents
+│   ├── features/         # overview, activity, traffic, workspace, services, remote-screen, terminal, files, agents, settings
 │   ├── components/       # Shared interface parts
 │   ├── hooks/            # Data, connections, gestures, keyboard
 │   ├── lib/              # API client, formatting, key codes
@@ -106,4 +115,5 @@ fleet/
 ## 5. Security & Networking
 - Binds strictly to Tailscale IP (auto-detected) and/or `127.0.0.1` (default port `4848`).
 - Rejects non-Tailscale / non-loopback client IPs (`100.64.0.0/10`, `127.0.0.0/8`, `::1`, `fd7a:115c:a1e0::/48`).
+- Admits only trusted devices (Module 7), and checks `Host` and `Origin`.
 - Zero third-party servers, zero hardcoded secrets, environment variables only for optional runtime overrides.

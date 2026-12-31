@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { WebSocket } from "ws";
 import type { FleetApp } from "../server/app.ts";
+import { fakeNetwork, machine, Tailnet } from "./support/fake-tailnet.ts";
 import type {
   CodingAgentSession,
   FileEntry,
@@ -29,6 +30,7 @@ import type {
   ServerEvent,
   T3State,
   TrafficState,
+  TrustState,
 } from "../shared/types.ts";
 
 const base = await realpath(await mkdtemp(join(tmpdir(), "fleet-test-")));
@@ -51,8 +53,12 @@ process.env.FLEET_CONFIG = join(base, "settings", "config.json");
 // Its own tmux server, away from the real sessions.
 process.env.TMUX_TMPDIR = base;
 delete process.env.TMUX;
+const { Sessions } = await import("../server/trust/sessions.ts");
 const { createApp } = await import("../server/app.ts");
-const { Network } = await import("../server/tailscale/network.ts");
+/** This Mac and an iPhone of its owner, next to a machine of somebody else. */
+const tailnet = new Tailnet();
+const guest = machine("iphone-2", 50, { user: 2, login: "guest@example.com" });
+tailnet.peers = [machine("iphone", 9), guest];
 const { AppControl } = await import("../server/services/app-control.ts");
 const { ProcessControl } = await import("../server/services/process-control.ts");
 const { processId } = await import("../server/collectors/agents/processes.ts");
@@ -67,18 +73,6 @@ const agent = {
 };
 const agentId = processId(agent, 1000);
 const signals: string[] = [];
-/** This Mac and an iPhone, next to a machine that is not part of the fleet. */
-class FakeNetwork extends Network {
-  override async status() {
-    const node = (name: string, last: number) => ({
-      DNSName: `${name}.tailnet.ts.net.`,
-      TailscaleIPs: [`100.64.0.${last}`, `fd7a:115c:a1e0::${last}`],
-      Online: true,
-    });
-    const Peer = { phone: node("iphone", 9), server: node("build-server", 50) };
-    return { BackendState: "Running", MagicDNSSuffix: "tailnet.ts.net", Self: node("mac-mini", 1), Peer };
-  }
-}
 let app: FleetApp;
 let server: Server;
 let origin: string;
@@ -86,7 +80,8 @@ let port: number;
 
 before(async () => {
   app = createApp({
-    network: new FakeNetwork(),
+    network: await fakeNetwork(tailnet),
+    whois: tailnet.whois,
     clientDir,
     idleBodyMs: 300,
     apps: new AppControl(
@@ -335,7 +330,10 @@ describe("request guard", () => {
       assert.equal((await raw(path, { "Sec-Fetch-Site": "cross-site" })).status, 403, path);
     }
     for (const host of ["mac-mini", "mac-mini.tailnet.ts.net:8443", "100.64.0.1", "[fd7a:115c:a1e0::1]:1"]) {
-      assert.equal((await raw("/api/health", { Host: host })).status, 200, host);
+      const forwarded = { Host: host, "X-Forwarded-For": "100.64.0.9" };
+      assert.equal((await raw("/api/health", forwarded)).status, 200, host);
+      // From this Mac itself it would be a proxy that does not say for whom it asks.
+      assert.equal((await raw("/api/health", { Host: host })).status, 403, host);
     }
     for (const host of ["user@localhost", "localhost/x", "0x7f000001", "localhost:", "[::1"]) {
       assert.equal((await raw("/api/health", { Host: host })).status, 403, host);
@@ -350,16 +348,138 @@ describe("request guard", () => {
     assert.equal(await from("203.0.113.9"), 403);
   });
 
-  test("lets only the four devices in, not the whole tailnet", async () => {
-    const headers = { "X-Forwarded-For": "100.64.0.50" };
-    const { status, body } = await raw("/api/health", headers);
-    assert.deepEqual([status, (JSON.parse(body) as { code: string }).code], [403, "ip_forbidden"]);
-    assert.equal(await rejected("/ws/terminal?device=mac-mini", { ...headers, Origin: origin }), 403);
+  describe("for a device that nobody has approved", () => {
+    const as = (ip: string, more = {}) => ({ Host: "mac-mini", "X-Forwarded-For": ip, ...more });
+    const post = (path: string, body: object) =>
+      fetch(`${origin}/api/trust/${path}`, {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { Origin: origin },
+      });
+    const GUEST = "100.64.0.50";
+    const page = (more = {}) => as(GUEST, { Accept: "text/html,*/*", ...more });
+    const codeOn = (body: string) => /<output[^>]*>(\w{3})-(\w{3})</.exec(body)?.slice(1).join("");
+
+    test("refuses everything except a page with its code", async () => {
+      for (const path of [
+        "/api/health",
+        "/api/trust",
+        "/api/devices",
+        "/api/nope",
+        "/sw.js",
+        "/index.html",
+      ]) {
+        const { status, body } = await raw(path, as(GUEST));
+        assert.deepEqual([status, JSON.parse(body).code], [403, "approval_required"], path);
+        assert.ok(!codeOn(body));
+      }
+      for (const path of ["/api/trust/approve", "/api/trust/mode", "/api/trust/revoke", "/"]) {
+        const { status, body } = await raw(path, as(GUEST, { Origin: "http://mac-mini" }), "POST");
+        assert.deepEqual([status, JSON.parse(body).code], [403, "approval_required"], path);
+      }
+      for (const path of ["/ws/events", "/ws/terminal?device=mac-mini", "/ws/vnc?device=mac-mini"])
+        assert.equal(await rejected(path, as(GUEST, { Origin: "http://mac-mini" })), 403, path);
+      // Another website can make a browser ask, but not for a place on the list.
+      for (const more of [
+        { Accept: "image/*" },
+        { "Sec-Fetch-Dest": "iframe" },
+        { "Sec-Fetch-Dest": "image" },
+      ])
+        assert.equal((await raw("/", page(more))).status, 403);
+      const { pending } = (await (await fetch(origin + "/api/trust")).json()) as TrustState;
+      assert.deepEqual(pending, []);
+      const worker = page({ "Sec-Fetch-Dest": "empty", "Sec-Fetch-Site": "same-origin" });
+      assert.ok(codeOn((await raw("/", worker)).body));
+      const { status, body } = await raw("/", page({ "Sec-Fetch-Dest": "document" }));
+      assert.equal(status, 200); // The offline shell would hide an error.
+      assert.ok(codeOn(body));
+      assert.ok(!body.includes("owner@example.com") && !body.includes('id="root"'));
+      assert.match((await raw("/", as("100.64.0.9"))).body, /<title>Fleet<\/title>$/);
+      // The identity counts, not what a header says about it.
+      const claims = as(GUEST, { "Tailscale-User-Login": "owner@example.com" });
+      assert.equal((await raw("/api/trust", claims)).status, 403);
+    });
+
+    test("lets it in once approved, and throws it out once revoked", async () => {
+      const code = codeOn((await raw("/", page())).body)!;
+      const { pending } = (await (await fetch(origin + "/api/trust")).json()) as TrustState;
+      const id = pending[0]!.id;
+      assert.equal((await post("approve", { id, code: "AAAAAA" })).status, 400);
+      assert.equal((await post("approve", { id })).status, 400);
+      assert.equal((await post("approve", { id, code })).status, 200);
+      const headers = as(GUEST, { Origin: "http://mac-mini" });
+      const open = async (path: string) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
+        ws.on("error", () => {});
+        await once(ws, "message");
+        return ws;
+      };
+      const sockets = [await open("/ws/events"), await open("/ws/terminal?device=mac-mini")];
+      const upload = request({ host: "127.0.0.1", port, method: "POST", path: "/api/power", headers });
+      upload.write("{");
+      const cut = once(upload, "error", { signal: AbortSignal.timeout(250) });
+      const other = new WebSocket(`ws://127.0.0.1:${port}/ws/events`, { headers: { Origin: origin } });
+      await once(other, "message");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const closed = Promise.all(
+        sockets.map((ws) => once(ws, "close", { signal: AbortSignal.timeout(1000) })),
+      );
+      assert.equal((await post("revoke", { id })).status, 200);
+      await closed;
+      const [error] = (await cut) as [NodeJS.ErrnoException];
+      assert.equal(error.code, "ECONNRESET"); // Sooner than its time limit.
+      assert.equal(other.readyState, WebSocket.OPEN);
+      other.terminate();
+      assert.equal((await raw("/api/health", as(GUEST))).status, 403);
+    });
+
+    test("forgets a client that leaves while Tailscale is asked", async (t) => {
+      const add = t.mock.method(Sessions.prototype, "add");
+      await new Promise((resolve) => setTimeout(resolve, 300)); // Until the last answer has expired.
+      let answer = () => {};
+      tailnet.wait = new Promise<void>((resolve) => (answer = resolve));
+      const { asked } = tailnet;
+      const headers = as("100.64.0.9", { Origin: "http://mac-mini" });
+      const get = request({ host: "127.0.0.1", port, path: "/api/health", headers }).on("error", () => {});
+      get.end();
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`, { headers }).on("error", () => {});
+      while (tailnet.asked === asked) await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      get.destroy();
+      ws.terminate();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      tailnet.wait = undefined;
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const left = add.mock.calls.flatMap((call) => (call.this as InstanceType<typeof Sessions>).clients);
+      assert.deepEqual(
+        left.filter(({ address }) => address === "100.64.0.9"),
+        [],
+      );
+    });
+
+    test("does not guess when Tailscale cannot tell", async () => {
+      tailnet.broken = "error";
+      await new Promise((resolve) => setTimeout(resolve, 300)); // Longer than an answer is kept for sockets.
+      assert.equal(await rejected("/ws/events", as("100.64.0.9", { Origin: "http://mac-mini" })), 503);
+      assert.equal((await raw("/api/health")).status, 200);
+      tailnet.broken = false;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal((await raw("/api/health", as("100.64.0.9"))).status, 200);
+      assert.equal((await post("mode", { mode: "everyone" })).status, 400);
+    });
   });
 
   test("does not accept a plain HTTP page behind the HTTPS proxy", async () => {
     const proxied = (scheme: string) =>
-      raw("/api/power", { Origin: `${scheme}://127.0.0.1:${port}`, "X-Forwarded-Proto": "https" }, "POST");
+      raw(
+        "/api/power",
+        {
+          ...{ Host: "mac-mini:8443", Origin: `${scheme}://mac-mini:8443` },
+          ...{ "X-Forwarded-Proto": "https", "X-Forwarded-For": "100.64.0.9" },
+        },
+        "POST",
+      );
     assert.equal((await proxied("http")).status, 403);
     assert.equal((await proxied("https")).status, 400);
   });

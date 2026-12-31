@@ -2,14 +2,14 @@
 
 A self-hosted dashboard for your Apple devices, private to your [Tailscale](https://tailscale.com) network. It runs on an always-on Mac mini and opens in any browser, or from the Home Screen of an iPhone or iPad.
 
-It is made for exactly four devices:
+It shows four kinds of devices:
 
 - **Mac mini** (e.g. `your-mac-mini.tailnet.ts.net`) — Always-on host & primary compute node
 - **MacBook Air** (e.g. `your-macbook-air.tailnet.ts.net`) — Portable macOS workstation
 - **iPad Air (M3)** (e.g. `your-ipad.tailnet.ts.net`) — Tablet client
 - **iPhone 17 Pro** (e.g. `your-iphone.tailnet.ts.net`) — Mobile client
 
-Fleet finds the devices in `tailscale status --json`: a device matches when its Tailscale machine name contains "mac mini", "macbook air", "ipad" or "iphone", with or without spaces and hyphens, and it belongs to the same Tailscale user as the host. Only these devices can open Fleet. Rename a machine in the Tailscale admin console if it is missing.
+Fleet finds them in `tailscale status --json`: a device is shown when its Tailscale machine name contains "mac mini", "macbook air", "ipad" or "iphone", with or without spaces and hyphens. Rename a machine in the Tailscale admin console if it is missing. It has to belong to the same Tailscale user as the Mac mini. The name never decides who may open Fleet: see [Adding a device](#adding-a-device).
 
 ## Features
 
@@ -28,7 +28,8 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
         ▼
  Tailscale Serve :8443 ──► Fleet server :4848 on the Mac mini
                              │
-                             ├─ http/        guard: device, Host, Origin
+                             ├─ http/        guard: address, Host, Origin
+                             ├─ trust/       who may use Fleet: identity, approvals ──► tailscale whois
                              ├─ routes/      JSON API and WebSockets
                              ├─ collectors/  telemetry, agents, services, traffic ──► ps, lsof, tailscale
                              └─ services/    files, clipboard, power, terminal, tmux, screen,
@@ -72,6 +73,15 @@ Use the HTTPS address on the iPhone and iPad. Installing the PWA offline shell, 
 - **MacBook Air:** turn on Remote Login and authorize the Mac mini's SSH key. Telemetry, files, and listing or killing `tmux` sessions need key login; the terminal can also ask for a password.
 - **Restart:** macOS may ask once for permission to control System Events.
 - **Files:** macOS may block folders such as Documents until Node.js is allowed under Privacy & Security.
+
+## Adding a device
+
+- **A device of your own:** sign in to Tailscale on it with the same user as the Mac mini and open Fleet. That is all.
+- **Any other device,** such as one of another user in your tailnet, a tagged one, or one shared with you: open Fleet on it. It shows *Waiting for approval* and a code of six characters. On a device that can already open Fleet, go to **Settings → Devices**, choose the new one and type the code that it shows. The page there then opens Fleet by itself.
+
+An approval gives a shell on the Mac mini, so approve only what you would hand your keyboard to. **Revoke** takes it back and closes the shells, screens and transfers of that device at once. Signing in to Tailscale again can give a device a new key; it then needs a new approval.
+
+To approve your own devices one by one too, choose **Approved only** in the same place. If no device can open Fleet any more, `http://127.0.0.1:4848` on the Mac mini always does.
 
 ## Layouts of the Remote Screen
 
@@ -125,15 +135,18 @@ Fleet keeps what belongs to your own network in `FLEET_CONFIG`, outside the repo
 - `clipboardSync`: share the Mac mini's clipboard from the start. Off unless you turn it on; the switch in Files is remembered here.
 - `macs`: addresses for Wake-on-LAN. Fleet adds the MacBook Air's address by itself once both Macs are on the same local network, or once Remote Login is on. To add it by hand, run `networksetup -getmacaddress Wi-Fi` on the MacBook Air. If that network uses a private Wi-Fi address, add that one as well (System Settings → Wi-Fi → Details): it is the address the network sees.
 
+The approved devices, and who may use Fleet, are in `trust.json` in the same folder. Use Settings to change them. If the file is damaged, Fleet lets nobody in but the Mac mini itself. Deleting it forgets all approvals and goes back to trusting your own devices.
+
 Wake-on-LAN only reaches a Mac on the same local network as the Mac mini, with "Wake for network access" turned on. It does not work over Tailscale or from another network.
 
 ## Security
 
-**Fleet has no login. Each of the four devices gets a shell as the user running it.** Whoever holds an unlocked one, or can rename your machines in Tailscale, has that shell too. Limit who can reach the Mac mini with Tailscale ACLs as well, and never use Tailscale Funnel for Fleet.
+**Fleet has no login. Each trusted device gets a shell as the user running it.** Trusted are the devices of your own Tailscale user and those you approved. Whoever holds an unlocked one, or can sign in to your Tailscale account, has that shell too. Limit who can reach the Mac mini with Tailscale ACLs as well, and never use Tailscale Funnel for Fleet.
 
 Fleet
 
-- listens on loopback and the Tailscale address only, and answers only the Mac mini itself and the addresses of the four devices. Other machines on the tailnet are refused, also when they claim the name of one: machines of other users and shared ones never count;
+- listens on loopback and the Tailscale address only, and asks the Tailscale daemon who is behind the address of every request. Tailscale ties that address to the key of the device, so another machine cannot take it;
+- knows a device by its Tailscale node ID and key, never by its name or by anything it says about itself. Copying the name of a trusted device, or getting its old address, gives nothing. If Tailscale does not answer, nobody but the Mac mini itself gets in;
 - checks `Host` and `Origin`, so that websites open on your devices cannot use it;
 - keeps file access inside one folder, also through symbolic links, and keeps the permissions of a file that an upload replaces;
 - asks before power actions, and before it opens or quits an app, stops a process or sends a message. The server accepts only listed apps, and only agent processes that it finds itself;

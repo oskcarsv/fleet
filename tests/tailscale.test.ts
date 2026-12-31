@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  fleetAddresses,
+  findHost,
   findSelfDnsName,
   findSelfTailscaleIps,
   parseTailscaleStatus,
@@ -14,6 +14,7 @@ function makeFullStatusFixture() {
       HostName: "lab-mac-mini",
       DNSName: "lab-mac-mini.tail00001.ts.net.",
       OS: "macOS",
+      UserID: 1,
       TailscaleIPs: ["fd7a:115c:a1e0::10", "100.64.10.1"],
       Online: true,
       LastSeen: "0001-01-01T00:00:00Z",
@@ -23,6 +24,7 @@ function makeFullStatusFixture() {
         HostName: "localhost",
         DNSName: "lab-iphone17.tail00001.ts.net.",
         OS: "iOS",
+        UserID: 1,
         TailscaleIPs: ["100.64.10.4", "fd7a:115c:a1e0::14"],
         Online: true,
         LastSeen: "2026-12-28T01:00:00Z",
@@ -31,6 +33,7 @@ function makeFullStatusFixture() {
         HostName: "build-server",
         DNSName: "build-server.tail00001.ts.net.",
         OS: "linux",
+        UserID: 1,
         TailscaleIPs: ["100.64.10.99"],
         Online: true,
         LastSeen: "2026-12-28T01:00:00Z",
@@ -39,6 +42,7 @@ function makeFullStatusFixture() {
         HostName: "lab-macbook-air",
         DNSName: "lab-macbook-air.tail00001.ts.net.",
         OS: "macOS",
+        UserID: 1,
         TailscaleIPs: ["100.64.10.2", "fd7a:115c:a1e0::12"],
         Online: false,
         LastSeen: "2026-12-27T18:30:00Z",
@@ -47,6 +51,7 @@ function makeFullStatusFixture() {
         HostName: "localhost",
         DNSName: "lab-ipad-air.tail00001.ts.net.",
         OS: "iOS",
+        UserID: 1,
         TailscaleIPs: ["100.64.10.3", "fd7a:115c:a1e0::13"],
         Online: true,
         LastSeen: "0001-01-01T00:00:00Z",
@@ -76,34 +81,27 @@ describe("parseTailscaleStatus", () => {
     assert.equal(airOf(sharee)?.tailscaleIp, "");
   });
 
-  it("ignores names that somebody else could choose", () => {
+  it("connects only to machines of the owner or approved ones", () => {
     const status = makeFullStatusFixture();
-    const owned = {
-      ...status,
-      MagicDNSSuffix: "tail00001.ts.net",
-      Self: { ...status.Self, UserID: 1 },
-      Peer: Object.fromEntries(
-        Object.entries(status.Peer).map(([key, node]) => [key, { ...node, UserID: 1 }]),
-      ),
-    };
-    const impostor = { ...owned.Peer["nodekey:air"], TailscaleIPs: ["100.64.10.66"], Online: true };
-    const airOf = (peer: object, more = {}) => {
-      const raw = { ...owned, ...more, Peer: { "nodekey:0": peer, ...owned.Peer } };
-      assert.equal(fleetAddresses(raw)?.get("100.64.10.2"), "macbook-air");
-      return [parseTailscaleStatus(raw)[1]?.tailscaleIp, fleetAddresses(raw)?.has("100.64.10.66")];
-    };
-    const real = ["100.64.10.2", false];
+    const node = { ...status.Peer["nodekey:air"], ID: "n66", PublicKey: "k", Online: true };
+    const impostor = { ...node, TailscaleIPs: ["100.64.10.66"] };
     // The real one is offline in all of these.
-    assert.deepEqual(airOf({ ...impostor, DNSName: "", HostName: "macbook-air" }), real);
-    assert.deepEqual(airOf({ ...impostor, DNSName: "macbook-air-1.tail00001.ts.net.", UserID: 2 }), real);
+    const airOf = (peer: object) =>
+      parseTailscaleStatus({ ...status, Peer: { "nodekey:0": peer, ...status.Peer } })[1]?.tailscaleIp;
+    assert.equal(airOf(impostor), "100.64.10.66"); // Another one of the owner.
+    for (const more of [
+      { UserID: 2 },
+      { UserID: undefined },
+      { Tags: ["tag:mac"] },
+      { ShareeNode: true },
+      { DNSName: "macbook-air.tailnet.ts.net." },
+      { DNSName: "" },
+    ]) {
+      const peer = { ...impostor, HostName: "macbook-air", ...more };
+      assert.equal(airOf(peer), "100.64.10.2", JSON.stringify(more));
+    }
     const server = { ...impostor, DNSName: "build-server.tail00001.ts.net.", HostName: "MacBook Air" };
-    assert.deepEqual(airOf(server), real);
-    // The same machine counts once it has the name, and with a tag it belongs to nobody.
-    const named = { ...impostor, DNSName: "macbook-air-1.tail00001.ts.net." };
-    assert.deepEqual(airOf(named), ["100.64.10.66", true]);
-    assert.deepEqual(airOf({ ...named, UserID: 9, Tags: ["tag:mac"] }), ["100.64.10.66", true]);
-    const tagged = { Self: { ...owned.Self, UserID: 9, Tags: ["tag:host"] } };
-    assert.deepEqual(airOf(named, tagged), ["100.64.10.66", true]);
+    assert.equal(airOf(server), "100.64.10.2");
   });
 
   it("lets nothing take the place of this Mac", () => {
@@ -114,18 +112,16 @@ describe("parseTailscaleStatus", () => {
     assert.deepEqual([mini?.isHost, mini?.tailscaleIp], [true, "100.64.10.1"]);
   });
 
-  it("knows every address of the four devices and no other", () => {
+  it("knows this Mac, unless Tailscale is stopped", () => {
     const status = makeFullStatusFixture();
-    const old = { ...status.Peer["nodekey:iphone"], TailscaleIPs: ["100.64.10.40"], Online: false };
-    const addresses = fleetAddresses({ ...status, Peer: { ...status.Peer, "nodekey:old": old } });
-    assert.deepEqual(Object.fromEntries(addresses!), {
-      ...{ "fd7a:115c:a1e0::10": "mac-mini", "100.64.10.1": "mac-mini" },
-      ...{ "100.64.10.4": "iphone", "fd7a:115c:a1e0::14": "iphone", "100.64.10.40": "iphone" },
-      ...{ "100.64.10.2": "macbook-air", "fd7a:115c:a1e0::12": "macbook-air" },
-      ...{ "100.64.10.3": "ipad-air", "fd7a:115c:a1e0::13": "ipad-air" },
-    });
-    assert.equal(fleetAddresses({ ...status, BackendState: "Stopped" }), null);
-    assert.equal(fleetAddresses(null), null);
+    const self = { ...status.Self, ID: "n1", PublicKey: "k" };
+    const host = { id: "n1", key: "k", user: "1", domain: "tail00001.ts.net", tailnet: "tail00001.ts.net" };
+    assert.deepEqual(findHost({ ...status, Self: self }), host);
+    const tailnet = { StableID: "T1" };
+    assert.equal(findHost({ ...status, Self: self, CurrentTailnet: tailnet })?.tailnet, "T1");
+    assert.equal(findHost({ ...status, Self: { ...self, Tags: ["tag:a"] } })?.user, null);
+    for (const wrong of [null, status, { ...status, Self: self, BackendState: "Stopped" }])
+      assert.equal(findHost(wrong), null);
   });
 
   it("returns 4 devices in canonical order with neutral labels and stripped DNS dots", () => {
@@ -213,13 +209,14 @@ describe("parseTailscaleStatus", () => {
     assert.equal(devices[0]?.tailscaleIp, "100.64.10.1");
   });
 
-  it("falls back to HostName with space/case normalization for this Mac and without a DNSName", () => {
+  it("falls back to HostName with space/case normalization for this Mac only", () => {
     const devices = parseTailscaleStatus({
       BackendState: "Running",
       Self: {
         HostName: "Work Mac mini",
         DNSName: "node-01.tail00001.ts.net.",
         OS: "macOS",
+        UserID: 1,
         TailscaleIPs: ["100.64.20.1"],
         Online: true,
       },
@@ -228,6 +225,7 @@ describe("parseTailscaleStatus", () => {
           HostName: "Portable MacBook Air",
           DNSName: "",
           OS: "macOS",
+          UserID: 1,
           TailscaleIPs: ["100.64.20.2"],
           Online: true,
         },
@@ -235,6 +233,7 @@ describe("parseTailscaleStatus", () => {
           HostName: "Tablet iPad Air",
           DNSName: "node-03.tail00001.ts.net.",
           OS: "iOS",
+          UserID: 1,
           TailscaleIPs: ["100.64.20.3"],
           Online: true,
         },
@@ -243,7 +242,7 @@ describe("parseTailscaleStatus", () => {
 
     assert.equal(devices[0]?.tailscaleIp, "100.64.20.1");
     assert.equal(devices[0]?.isHost, true);
-    assert.equal(devices[1]?.tailscaleIp, "100.64.20.2");
+    assert.equal(devices[1]?.tailscaleIp, ""); // Nothing shows whose it is.
     assert.equal(devices[2]?.tailscaleIp, ""); // It has another name in Tailscale.
     // Missing iPhone produces an offline placeholder.
     assert.deepEqual(devices[3], {
@@ -269,6 +268,7 @@ describe("parseTailscaleStatus", () => {
         HostName: "lab-mac-mini",
         DNSName: "lab-mac-mini.tail00001.ts.net.",
         OS: "macOS",
+        UserID: 1,
         TailscaleIPs: ["100.64.30.1"],
         Online: true,
       },
@@ -277,6 +277,7 @@ describe("parseTailscaleStatus", () => {
           HostName: "old-macbook-air",
           DNSName: "old-macbook-air.tail00001.ts.net.",
           OS: "macOS",
+          UserID: 1,
           TailscaleIPs: ["100.64.30.20"],
           Online: false,
           LastSeen: "2026-01-01T00:00:00Z",
@@ -285,6 +286,7 @@ describe("parseTailscaleStatus", () => {
           HostName: "new-macbook-air",
           DNSName: "new-macbook-air.tail00001.ts.net.",
           OS: "macOS",
+          UserID: 1,
           TailscaleIPs: ["100.64.30.21"],
           Online: true,
           LastSeen: "0001-01-01T00:00:00Z",

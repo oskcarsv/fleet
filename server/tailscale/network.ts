@@ -1,12 +1,13 @@
-import type { DeviceId, FleetDevice } from "../../shared/types.ts";
+import type { DeviceId, FleetDevice, OwnedDevice } from "../../shared/types.ts";
 import { HttpError } from "../lib/errors.ts";
 import { run } from "../lib/exec.ts";
 import { rememberMac } from "../lib/settings.ts";
 import { shareWhilePending } from "../lib/share.ts";
-import { isLoopbackIp, normalizeIp } from "../security/ip.ts";
-import { tailscale } from "./cli.ts";
+import type { HostIdentity } from "../trust/identity.ts";
+import { parseTailscaleJson, tailscale } from "./cli.ts";
 import {
-  fleetAddresses,
+  findHost,
+  findOwnedNodes,
   findSelfDnsName,
   findSelfTailscaleIps,
   matchFleetNodes,
@@ -20,8 +21,11 @@ export class Network {
   selfIps: string[] = [];
   selfDnsName: string | null = null;
   #devices: FleetDevice[] = parseTailscaleStatus(null);
-  #addresses = new Map<string, DeviceId>();
-  #lastRefused = "";
+  /** This Mac in Tailscale, null until Tailscale has answered once. */
+  host: HostIdentity | null = null;
+  /** Fleet devices by the ID of their machine. */
+  #nodes = new Map<string, DeviceId>();
+  #owned: OwnedDevice[] = [];
   #latency = new Map<DeviceId, number | null>();
   readonly #pings = new Map<DeviceId, Promise<number | null>>();
   #fetchedAt = -Infinity;
@@ -47,7 +51,7 @@ export class Network {
   async status(): Promise<unknown> {
     try {
       const result = await tailscale(["status", "--json"], 5000);
-      const status: unknown = JSON.parse(result.stdout);
+      const status = parseTailscaleJson(result.stdout);
       this.#lastError = "";
       return status;
     } catch (error) {
@@ -86,13 +90,15 @@ export class Network {
     if (host) Object.assign(host, { isHost: true, online: true });
     // What was measured before says nothing about a later connection.
     for (const { id, online } of this.#devices) if (!online) this.#latency.delete(id);
-    const addresses = fleetAddresses(status);
+    const known = findHost(status);
     // Without an answer the last ones stay valid. Otherwise one failure would lock every device out.
-    if (addresses) {
+    if (known) {
+      this.host = known;
       this.selfIps = findSelfTailscaleIps(status);
       this.selfDnsName = findSelfDnsName(status);
-      for (const ip of this.selfIps) addresses.set(ip, this.hostDevice.id);
-      this.#addresses = addresses;
+      this.#owned = findOwnedNodes(status);
+      const nodes = [...matchFleetNodes(status)];
+      this.#nodes = new Map(nodes.map(([id, { node }]) => [String(node.ID), id]));
     }
     this.#fetchedAt = performance.now();
   }
@@ -118,21 +124,14 @@ export class Network {
     return device;
   }
 
-  deviceForIp(ip: string): FleetDevice | null {
-    if (isLoopbackIp(ip)) return this.hostDevice;
-    const id = this.#addresses.get(normalizeIp(ip));
+  /** The fleet device that a machine is, by the ID that Tailscale gave it. */
+  deviceForNode(nodeId: string): FleetDevice | null {
+    const id = this.#nodes.get(nodeId);
     return this.#devices.find((device) => device.id === id) ?? null;
   }
 
-  /** Whether the address is one of the four devices. */
-  async admits(ip: string): Promise<boolean> {
-    const known = () => isLoopbackIp(ip) || this.#addresses.has(normalizeIp(ip));
-    if (known()) return true;
-    await this.refresh(); // It may have joined just now.
-    if (known()) return true;
-    if (ip !== this.#lastRefused) console.error(`Refused ${ip}, which is not one of the four devices`);
-    this.#lastRefused = ip;
-    return false;
+  ownedNodes(): OwnedDevice[] {
+    return this.#owned;
   }
 
   async ping(id: string): Promise<number | null> {

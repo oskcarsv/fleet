@@ -9,7 +9,7 @@ import type {
   T3State,
   TrafficState,
 } from "../../../shared/types";
-import { ws } from "../lib/api";
+import { leaveIfRefused, ws } from "../lib/api";
 
 export interface TelemetryError {
   code: string;
@@ -31,7 +31,9 @@ export function useFleet() {
     [t3, setT3] = useState<T3State>(),
     [traffic, setTraffic] = useState<TrafficState>(),
     [agents, setAgents] = useState<CodingAgentSession[]>(),
-    [clipboard, setClipboard] = useState<ClipboardState>();
+    [clipboard, setClipboard] = useState<ClipboardState>(),
+    /** A new object after every change of the trusted and waiting devices. */
+    [trust, setTrust] = useState<{ pending: number }>();
   const [stats, setStats] = useState<Record<string, SystemTelemetry>>({}),
     [errors, setErrors] = useState<Record<string, TelemetryError | undefined>>({});
   const [status, setStatus] = useState("Connecting"),
@@ -81,6 +83,9 @@ export function useFleet() {
           case "telemetry-error":
             setErrors((v) => ({ ...v, [m.deviceId]: { code: m.code, message: m.message } }));
             break;
+          case "trust":
+            setTrust(m);
+            break;
           case "error":
             setNotice(m.message);
         }
@@ -88,6 +93,7 @@ export function useFleet() {
       s.onclose = () => {
         if (socket.current === s) {
           setStatus("Disconnected · data may be stale");
+          void leaveIfRefused();
           timer = window.setTimeout(connect, delay);
           delay = Math.min(30000, delay * 2);
         }
@@ -131,6 +137,6 @@ export function useFleet() {
     socket.current.send(JSON.stringify(event));
     return true;
   }
-  return { devices, t3, traffic, agents, clipboard, stats, errors, status, notice, setNotice, send };
+  return { devices, t3, traffic, agents, clipboard, trust, stats, errors, status, notice, setNotice, send };
 }
 export type Fleet = ReturnType<typeof useFleet>;
