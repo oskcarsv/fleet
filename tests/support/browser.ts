@@ -27,6 +27,12 @@ export interface Page {
   until(expression: string): Promise<void>;
   /** Clicks the button or link with this text or label. */
   click(name: string): Promise<void>;
+  /** Emulates a window of this size, or the real one, and waits until the page has it. */
+  resize(size?: { width: number; height: number; mobile?: boolean }): Promise<void>;
+  /** Emulates a touch screen or takes it away, and waits until the page knows. */
+  touchScreen(enabled: boolean): Promise<void>;
+  /** Loads the page again and waits until the new one is there. */
+  reload(): Promise<void>;
   mouse(type: string, x: number, y: number, more?: Json): Promise<void>;
   key(type: "rawKeyDown" | "keyUp", key: string, code: string, modifiers?: number): Promise<void>;
 }
@@ -75,7 +81,9 @@ async function connect(child: ChildProcessWithoutNullStreams): Promise<Page> {
   await once(socket, "open", { signal: AbortSignal.timeout(5000) });
   const waiting = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
   let last = 0,
-    sessionId: string | undefined;
+    sessionId: string | undefined,
+    /** Size of the window without emulation. */
+    real: [number, number] | undefined;
   socket.addEventListener("message", ({ data }) => {
     const { id, result, error } = JSON.parse(String(data));
     const call = waiting.get(id);
@@ -95,6 +103,10 @@ async function connect(child: ChildProcessWithoutNullStreams): Promise<Page> {
   sessionId = (await send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true }))
     .sessionId;
   await send("Page.enable");
+  // DevTools answers before the page has followed. Two frames later, layout and
+  // media queries are up to date, so that clicks land where things are.
+  const frames = () =>
+    page.run("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))");
 
   const page: Page = {
     send,
@@ -123,6 +135,26 @@ async function connect(child: ChildProcessWithoutNullStreams): Promise<Page> {
       })()`);
       await page.mouse("mousePressed", x, y, { button: "left", clickCount: 1 });
       await page.mouse("mouseReleased", x, y, { button: "left", clickCount: 1 });
+    },
+    async resize(size) {
+      real ??= await page.run<[number, number]>("[innerWidth, innerHeight]");
+      if (size) {
+        await send("Emulation.setDeviceMetricsOverride", { mobile: false, deviceScaleFactor: 1, ...size });
+      } else await send("Emulation.clearDeviceMetricsOverride");
+      const [width, height] = size ? [size.width, size.height] : real;
+      await page.until(`innerWidth === ${width} && innerHeight === ${height}`);
+      await frames();
+    },
+    async touchScreen(enabled) {
+      await send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 5 });
+      await page.until(`matchMedia("(any-pointer: coarse)").matches === ${enabled}`);
+      await frames();
+    },
+    async reload() {
+      await page.run("window.beforeReload = true");
+      await send("Page.reload");
+      await page.until(`!window.beforeReload && document.readyState === "complete"`);
+      await frames();
     },
     async mouse(type, x, y, more = {}) {
       await send("Input.dispatchMouseEvent", { type, x, y, ...more });

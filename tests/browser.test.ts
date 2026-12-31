@@ -359,11 +359,11 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await page.until(`document.querySelector("h1").textContent === "Terminal"`);
     assert.equal(await selected(), "MacBook Air");
     await requested("/api/tmux?device=macbook-air");
-    await page.send("Page.reload");
+    await page.reload();
     await page.until(`document.querySelector("header .device-menu")?.ariaLabel?.includes("Online")`);
     assert.equal(await selected(), "MacBook Air");
     await page.run(`localStorage.fleetDevice = "gone"`);
-    await page.send("Page.reload");
+    await page.reload();
     await page.until(`document.querySelector("header .device-menu")?.textContent === "Mac mini"`);
   });
 
@@ -488,12 +488,10 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     })()`;
     await page.click("More");
     for (const width of [390, 760, 768, 960, 1024, 1140, 1280]) {
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        ...{ width, height: 844, deviceScaleFactor: 1, mobile: false },
-      });
+      await page.resize({ width, height: 844 });
       assert.deepEqual(await page.run(outside), [], `${width} wide`);
     }
-    await page.send("Emulation.clearDeviceMetricsOverride");
+    await page.resize();
     await page.click("Less");
     await page.click("Hide terminal");
     await page.until(`!document.querySelector(".pane")`);
@@ -507,18 +505,16 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await page.click("Layout: Screen only");
     await page.click("With terminal");
     await page.click("Disconnect"); // In control, the page would ask before it closes.
-    await page.send("Page.reload");
+    await page.reload();
     await page.until(`document.querySelector(".pane .picker") && document.querySelector(".connect")`);
     await page.click("Hide terminal");
     assert.equal(await page.run("localStorage.fleetLayout"), "screen");
   });
 
   test("clicks where the trackpad left the pointer, in every layout", async () => {
-    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-    await page.send("Emulation.setDeviceMetricsOverride", {
-      ...{ width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
-    });
-    await page.send("Page.reload");
+    await page.touchScreen(true);
+    await page.resize({ width: 390, height: 844, mobile: true });
+    await page.reload();
     await signIn("Connect");
     assert.equal(await page.run(`!!document.querySelector(".clicks")`), false);
     await page.click("Take control");
@@ -579,9 +575,9 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await page.until(`!document.querySelector(".clicks")`);
     await page.click("Disconnect");
     await page.run("localStorage.clear()");
-    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-    await page.send("Emulation.clearDeviceMetricsOverride");
-    await page.send("Page.reload");
+    await page.touchScreen(false);
+    await page.resize();
+    await page.reload();
     await page.until(`document.querySelector("header .device-menu")?.ariaLabel?.includes("Online")`);
     await page.click("Terminal");
   });

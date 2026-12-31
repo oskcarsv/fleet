@@ -20,6 +20,8 @@ export function createKeyboardCapture(
 ) {
   let attempt = 0,
     wanted = false,
+    /** In full screen for this attempt. */
+    entered = false,
     captured = false;
   function set(value: boolean) {
     if (value === captured) return;
@@ -32,13 +34,14 @@ export function createKeyboardCapture(
   }
   function stop() {
     if (!wanted) return;
-    wanted = false;
+    wanted = entered = false;
     attempt++;
     set(false);
     leave();
   }
   function fullscreenChanged() {
-    if (!page.fullscreenElement) stop();
+    // Until then, the event is about an earlier full screen that has just ended.
+    if (entered && !page.fullscreenElement) stop();
   }
   page.addEventListener("fullscreenchange", fullscreenChanged);
   return {
@@ -50,7 +53,11 @@ export function createKeyboardCapture(
       wanted = true;
       try {
         await page.documentElement.requestFullscreen({ navigationUI: "hide" });
-        if (mine === attempt) await keyboard.lock();
+        if (mine === attempt) {
+          entered = true;
+          if (page.fullscreenElement) await keyboard.lock();
+          else stop();
+        }
       } catch {
         if (mine === attempt) stop();
       }

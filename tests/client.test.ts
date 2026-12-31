@@ -90,6 +90,22 @@ describe("keyboard capture", () => {
     assert.equal(page.fullscreenElement, null);
   });
 
+  test("starts again while the browser still leaves full screen", async () => {
+    const { page, capture, log } = setup();
+    const granted = Promise.withResolvers<void>();
+    page.documentElement.requestFullscreen = async () => {
+      await granted.promise;
+      page.change({});
+    };
+    const started = capture.start();
+    page.change(null); // Late news of the last time.
+    granted.resolve();
+    assert.equal(await started, true);
+    assert.deepEqual(log, ["lock", "on"]);
+    page.change(null);
+    assert.deepEqual(log, ["lock", "on", "off", "unlock"]);
+  });
+
   test("leaves full screen when the browser refuses", async () => {
     const { page, capture, log } = setup(() => Promise.reject(new Error("denied")));
     assert.equal(await capture.start(), false);
