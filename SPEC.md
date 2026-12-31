@@ -10,7 +10,7 @@
 | **iPad Air (M3)** | `your-ipad.tailnet.ts.net` | iOS | Tablet PWA client, file & clipboard peer |
 | **iPhone 17 Pro** | `your-iphone.tailnet.ts.net` | iOS | Primary mobile PWA client, file & clipboard peer |
 
-> Note: Device discovery must read live from `tailscale status --json` (fallback: `/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`) rather than hardcoding IPs, matching devices dynamically by DNSName/HostName while gracefully handling offline peers.
+> Note: Device discovery must read live from `tailscale status --json` (fallback: `/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`) rather than hardcoding IPs, matching devices dynamically by DNSName (HostName only for the host itself) and owner while gracefully handling offline peers.
 
 ## 2. Visual Design & UX
 - **Aesthetic:** Quiet and monochrome, close to native Apple interfaces. Flat surfaces and thin borders; no gradients, glows or decoration.

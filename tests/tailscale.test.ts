@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { findSelfDnsName, findSelfTailscaleIps, parseTailscaleStatus } from "../server/tailscale/status.ts";
+import {
+  fleetAddresses,
+  findSelfDnsName,
+  findSelfTailscaleIps,
+  parseTailscaleStatus,
+} from "../server/tailscale/status.ts";
 
 function makeFullStatusFixture() {
   return {
@@ -69,6 +74,58 @@ describe("parseTailscaleStatus", () => {
     }
     const sharee = { ...status, Peer: { "nodekey:sharee": { ...impostor, ShareeNode: true } } };
     assert.equal(airOf(sharee)?.tailscaleIp, "");
+  });
+
+  it("ignores names that somebody else could choose", () => {
+    const status = makeFullStatusFixture();
+    const owned = {
+      ...status,
+      MagicDNSSuffix: "tail00001.ts.net",
+      Self: { ...status.Self, UserID: 1 },
+      Peer: Object.fromEntries(
+        Object.entries(status.Peer).map(([key, node]) => [key, { ...node, UserID: 1 }]),
+      ),
+    };
+    const impostor = { ...owned.Peer["nodekey:air"], TailscaleIPs: ["100.64.10.66"], Online: true };
+    const airOf = (peer: object, more = {}) => {
+      const raw = { ...owned, ...more, Peer: { "nodekey:0": peer, ...owned.Peer } };
+      assert.equal(fleetAddresses(raw)?.get("100.64.10.2"), "macbook-air");
+      return [parseTailscaleStatus(raw)[1]?.tailscaleIp, fleetAddresses(raw)?.has("100.64.10.66")];
+    };
+    const real = ["100.64.10.2", false];
+    // The real one is offline in all of these.
+    assert.deepEqual(airOf({ ...impostor, DNSName: "", HostName: "macbook-air" }), real);
+    assert.deepEqual(airOf({ ...impostor, DNSName: "macbook-air-1.tail00001.ts.net.", UserID: 2 }), real);
+    const server = { ...impostor, DNSName: "build-server.tail00001.ts.net.", HostName: "MacBook Air" };
+    assert.deepEqual(airOf(server), real);
+    // The same machine counts once it has the name, and with a tag it belongs to nobody.
+    const named = { ...impostor, DNSName: "macbook-air-1.tail00001.ts.net." };
+    assert.deepEqual(airOf(named), ["100.64.10.66", true]);
+    assert.deepEqual(airOf({ ...named, UserID: 9, Tags: ["tag:mac"] }), ["100.64.10.66", true]);
+    const tagged = { Self: { ...owned.Self, UserID: 9, Tags: ["tag:host"] } };
+    assert.deepEqual(airOf(named, tagged), ["100.64.10.66", true]);
+  });
+
+  it("lets nothing take the place of this Mac", () => {
+    const status = makeFullStatusFixture();
+    const other = { ...status.Self, TailscaleIPs: ["100.64.10.77"], Online: true };
+    const raw = { ...status, Self: { ...status.Self, Online: false }, Peer: { "nodekey:mini": other } };
+    const [mini] = parseTailscaleStatus(raw);
+    assert.deepEqual([mini?.isHost, mini?.tailscaleIp], [true, "100.64.10.1"]);
+  });
+
+  it("knows every address of the four devices and no other", () => {
+    const status = makeFullStatusFixture();
+    const old = { ...status.Peer["nodekey:iphone"], TailscaleIPs: ["100.64.10.40"], Online: false };
+    const addresses = fleetAddresses({ ...status, Peer: { ...status.Peer, "nodekey:old": old } });
+    assert.deepEqual(Object.fromEntries(addresses!), {
+      ...{ "fd7a:115c:a1e0::10": "mac-mini", "100.64.10.1": "mac-mini" },
+      ...{ "100.64.10.4": "iphone", "fd7a:115c:a1e0::14": "iphone", "100.64.10.40": "iphone" },
+      ...{ "100.64.10.2": "macbook-air", "fd7a:115c:a1e0::12": "macbook-air" },
+      ...{ "100.64.10.3": "ipad-air", "fd7a:115c:a1e0::13": "ipad-air" },
+    });
+    assert.equal(fleetAddresses({ ...status, BackendState: "Stopped" }), null);
+    assert.equal(fleetAddresses(null), null);
   });
 
   it("returns 4 devices in canonical order with neutral labels and stripped DNS dots", () => {
@@ -156,7 +213,7 @@ describe("parseTailscaleStatus", () => {
     assert.equal(devices[0]?.tailscaleIp, "100.64.10.1");
   });
 
-  it("falls back to HostName with space/case normalization when DNSName does not match", () => {
+  it("falls back to HostName with space/case normalization for this Mac and without a DNSName", () => {
     const devices = parseTailscaleStatus({
       BackendState: "Running",
       Self: {
@@ -187,7 +244,7 @@ describe("parseTailscaleStatus", () => {
     assert.equal(devices[0]?.tailscaleIp, "100.64.20.1");
     assert.equal(devices[0]?.isHost, true);
     assert.equal(devices[1]?.tailscaleIp, "100.64.20.2");
-    assert.equal(devices[2]?.tailscaleIp, "100.64.20.3");
+    assert.equal(devices[2]?.tailscaleIp, ""); // It has another name in Tailscale.
     // Missing iPhone produces an offline placeholder.
     assert.deepEqual(devices[3], {
       id: "iphone",

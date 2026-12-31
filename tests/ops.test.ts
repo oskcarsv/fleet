@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
+import { until } from "../server/lib/exec.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -209,6 +210,39 @@ exit 0
       assert.equal(allCalls.includes("reset"), false);
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("ends both development servers when the terminal window closes", async () => {
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-dev-"));
+    try {
+      await fs.writeFile(path.join(folder, "npm"), '#!/bin/sh\necho "pid $$."\nexec sleep 63\n', {
+        mode: 0o755,
+      });
+      const child = spawn(process.execPath, [DEV_SCRIPT], {
+        env: { ...process.env, PATH: `${folder}:${process.env.PATH}` },
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      let output = "";
+      child.stdout.on("data", (chunk: Buffer) => (output += chunk));
+      const pids = () => [...output.matchAll(/pid (\d+)\./g)].map((match) => Number(match[1]));
+      await until(() => pids().length === 2, 5000);
+      child.kill("SIGHUP");
+      const alive = () =>
+        pids().filter((pid) => {
+          try {
+            return process.kill(pid, 0);
+          } catch {
+            return false;
+          }
+        });
+      await until(() => alive().length === 0, 3000);
+      const left = alive();
+      for (const pid of left) process.kill(pid);
+      assert.equal(pids().length, 2);
+      assert.deepEqual(left, []);
+    } finally {
+      await fs.rm(folder, { recursive: true, force: true });
     }
   });
 });

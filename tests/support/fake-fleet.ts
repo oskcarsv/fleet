@@ -118,6 +118,10 @@ export async function serveFakeFleet(
     terminal: undefined as WebSocket | undefined,
     /** Holds back new terminals while it waits. */
     terminalReady: undefined as Promise<void> | undefined,
+    /** How many pages are connected. */
+    get watching() {
+      return [...viewers].filter((socket) => socket.readyState === socket.OPEN).length;
+    },
     /** Sends an event to the open pages. */
     push(event: ServerEvent) {
       for (const socket of viewers) if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(event));

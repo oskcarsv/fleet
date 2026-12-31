@@ -36,6 +36,14 @@ def read_master(master):
         return b""
 
 
+class HangUp(Exception):
+    pass
+
+
+def hang_up(*_):
+    raise HangUp
+
+
 def main():
     cols, rows, command = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
     pid, master = pty.fork()
@@ -48,6 +56,20 @@ def main():
             os.write(2, ("%s: %s\n" % (command[0], error.strerror)).encode())
             os._exit(127)
 
+    status = None
+    try:
+        signal.signal(signal.SIGTERM, hang_up)
+        status = relay(pid, master)
+    except (HangUp, BrokenPipeError):
+        pass  # Fleet ended, or wants this to end.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if status is None:
+        status = end(pid, master)
+    sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+
+
+def relay(pid, master):
+    """Returns the status of the command, or None if it is still running."""
     # Non-blocking input: a program that stops reading must not stall output.
     os.set_blocking(master, False)
     pending = b""
@@ -92,24 +114,24 @@ def main():
             done, result = os.waitpid(pid, os.WNOHANG)
             if done:
                 status = result
+    return status
 
-    if status is None:
-        os.close(master)
-        deadline = time.time() + 2
-        try:
-            os.kill(pid, signal.SIGHUP)
-            while time.time() < deadline:
-                done, result = os.waitpid(pid, os.WNOHANG)
-                if done:
-                    status = result
-                    break
-                time.sleep(0.02)
-            else:
-                os.kill(pid, signal.SIGKILL)
-                status = os.waitpid(pid, 0)[1]
-        except (ProcessLookupError, ChildProcessError):
-            status = 0
-    sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+
+def end(pid, master):
+    """Hangs the command up, by force after two seconds. What it started with nohup goes on."""
+    os.close(master)
+    deadline = time.time() + 2
+    try:
+        os.kill(pid, signal.SIGHUP)
+        while time.time() < deadline:
+            done, result = os.waitpid(pid, os.WNOHANG)
+            if done:
+                return result
+            time.sleep(0.02)
+        os.kill(pid, signal.SIGKILL)
+        return os.waitpid(pid, 0)[1]
+    except (ProcessLookupError, ChildProcessError):
+        return 0
 
 
 if __name__ == "__main__":

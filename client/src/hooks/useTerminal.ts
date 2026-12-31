@@ -77,6 +77,9 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
       };
       const resize = () => send({ type: "resize", cols: t.cols, rows: t.rows });
       t.onResize(resize);
+      // tmux switches to the alternate screen once the session is there. The connection alone says
+      // nothing: SSH may still fail, or the name of a new session may be taken.
+      t.buffer.onBufferChange((buffer) => buffer.type === "alternate" && setBegun(true));
       t.onData((data) => {
         if (sticky.current) {
           holdCtrl(false);
@@ -97,7 +100,6 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
       socket.onopen = () => {
         setStatus("Connected");
         resize();
-        setBegun(true);
         if (!focusTaken()) t.focus();
       };
       socket.onmessage = (e) => {
@@ -107,8 +109,6 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
         }
         const msg: TerminalServerMessage = JSON.parse(e.data);
         ended = true;
-        // What tmux answers when the name of a new session is taken.
-        if (msg.type === "error" || msg.code === 1) setBegun(false);
         setStatus(msg.type === "error" ? msg.message : "Exited · " + (msg.code ?? "unknown code"));
         socket.close();
       };
@@ -141,7 +141,7 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
   return {
     host,
     status,
-    /** The shell or session was there. */
+    /** The tmux session was there. */
     begun,
     ctrl,
     holdCtrl,

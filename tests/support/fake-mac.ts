@@ -17,6 +17,8 @@ export class FakeMac {
   method = 30;
   /** What follows a sign-in: nothing at all, or a refusal with this reason. */
   answer: "accept" | "silence" | { refuse: string } = "accept";
+  /** Accepts connections, but says nothing. */
+  stuck = false;
   #socket?: WebSocket;
   #data = Buffer.alloc(0);
   #waiting?: { size: number; resolve: (data: Buffer) => void };
@@ -30,7 +32,7 @@ export class FakeMac {
       this.#data = Buffer.concat([this.#data, data]);
       this.#deliver();
     });
-    void this.#serve(socket);
+    if (!this.stuck) void this.#serve(socket);
   }
 
   #deliver(): void {

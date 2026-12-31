@@ -31,13 +31,17 @@ export function remoteFiles(device: FleetDevice): FileStore {
     async send(req, res, requested, download) {
       const info = await runOn(device, fileInfoScript(rootFolder, requested));
       check(device, info.code, info.stderr);
-      const [path = "", rawSize] = info.stdout.split("\0");
-      const size = Number(rawSize);
+      const [path = "", rawSize = ""] = info.stdout.split("\0");
+      const size = /^\d+\n?$/.test(rawSize) ? Number(rawSize) : NaN;
+      if (!Number.isSafeInteger(size)) {
+        throw new HttpError(`${device.name} gave an unexpected answer`, "remote_failed", 502);
+      }
       const headers = { ...contentHeaders(basename(path), download), "Content-Length": size };
       if (req.method === "HEAD" || size === 0) {
         res.writeHead(200, headers).end();
         return;
       }
+      if (res.destroyed) return; // The browser went away in the meantime.
       const child = spawn("ssh", sshShellArgs(device, readScript(rootFolder, requested, size)), {
         stdio: ["ignore", "pipe", "ignore"],
       });
@@ -46,8 +50,12 @@ export function remoteFiles(device: FleetDevice): FileStore {
       res.on("close", () => child.kill());
       // A browser that pauses the download is not a reason to end it.
       res.setTimeout(IDLE_MS, () => void (res.writableNeedDrain || child.kill()));
-      res.writeHead(200, headers);
-      await pipeline(child.stdout, exactly(size), res);
+      try {
+        res.writeHead(200, headers);
+        await pipeline(child.stdout, exactly(size), res);
+      } finally {
+        child.kill();
+      }
     },
 
     receive: (req, upload) => saveUpload(device, req, upload),

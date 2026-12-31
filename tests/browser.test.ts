@@ -332,6 +332,16 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await submitSignIn("Reconnect");
     await page.until(`document.querySelector(".connect .warn")?.textContent.includes("in time")`);
     fleet.screen.answer = "accept";
+    // A Mac that never asks for a sign-in.
+    fleet.screen.stuck = true;
+    const connections = () => fleet.requests.filter((request) => request.startsWith("/ws/vnc")).length;
+    const before = connections();
+    await page.click("Reconnect");
+    for (let i = 0; i < 40 && connections() === before; i++)
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(connections(), before + 1);
+    await page.until(`document.querySelector(".connect .warn")?.textContent.includes("in time")`);
+    fleet.screen.stuck = false;
     await signIn("Reconnect");
     await page.click("Disconnect");
   });
@@ -612,8 +622,50 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await page.until(`document.querySelector(".shell-header").textContent.includes("Connected")`);
     fleet.terminal!.send(JSON.stringify({ type: "exit", code: 1 }));
     assert.equal(await reconnect(), true);
-    fleet.terminal!.close();
+    // SSH that failed, or a missing tmux, says nothing about the name.
+    fleet.terminal!.send(Buffer.from("ssh: connect to host: timed out"));
+    fleet.terminal!.send(JSON.stringify({ type: "exit", code: 255 }));
+    assert.equal(await reconnect(), true);
+    fleet.terminal!.send(Buffer.from("\x1b[?1049h")); // tmux is there.
+    fleet.terminal!.send(JSON.stringify({ type: "exit", code: 255 }));
     assert.equal(await reconnect(), false);
+  });
+
+  test("a hidden page disconnects after a while, unless it mirrors the clipboard", async () => {
+    const watching = async (count: number) => {
+      for (let i = 0; i < 80 && fleet.watching !== count; i++)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(fleet.watching, count);
+    };
+    const show = (visible: boolean) =>
+      page.run(`(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => ${!visible} });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+    const mirror = (macSyncEnabled: boolean) =>
+      fleet.push({ type: "clipboard", clipboard: { items: [], macSyncEnabled } });
+    await page.run(`{
+      const real = window.setTimeout;
+      window.realTimeout = real;
+      window.setTimeout = (run, ms, ...rest) => real(run, ms === 60000 ? 100 : ms, ...rest);
+    }`);
+    await watching(1);
+    await show(false);
+    await watching(0);
+    await new Promise((resolve) => setTimeout(resolve, 700)); // A lost connection is back by then.
+    assert.equal(fleet.watching, 0);
+    await show(true);
+    await watching(1);
+    mirror(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await show(false);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(fleet.watching, 1);
+    mirror(false);
+    await watching(0);
+    await show(true);
+    await watching(1);
+    await page.run("delete document.hidden; window.setTimeout = window.realTimeout");
   });
 
   const toast = (text: string) =>

@@ -12,7 +12,8 @@ export function contentHeaders(name: string, download: boolean): Record<string, 
   // A stored SVG must never run script on Fleet's origin, which can open
   // terminals. Browsers' PDF viewers do not work inside a sandbox.
   if (type !== "application/pdf") {
-    headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    headers["Content-Security-Policy"] =
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox";
   }
   return headers;
 }

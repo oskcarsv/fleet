@@ -78,6 +78,43 @@ describe("latency", () => {
   });
 });
 
+describe("addresses that may connect", () => {
+  class FakeNetwork extends Network {
+    peers: Record<string, object> = {};
+    answers = true;
+    override async status() {
+      if (!this.answers) return null;
+      const Self = { DNSName: "mac-mini.tailnet.ts.net.", TailscaleIPs: ["100.64.0.1", "fd7a:115c:a1e0::1"] };
+      return { BackendState: "Running", MagicDNSSuffix: "tailnet.ts.net", Self, Peer: this.peers };
+    }
+  }
+  const phone = { DNSName: "iphone.tailnet.ts.net.", TailscaleIPs: ["100.64.0.9", "fd7a:115c:a1e0::9"] };
+
+  test("stay valid while Tailscale does not answer", async () => {
+    const network = new FakeNetwork();
+    network.peers = { phone };
+    await network.refresh();
+    network.answers = false;
+    await network.refresh(true);
+    assert.deepEqual(network.selfIps, ["100.64.0.1", "fd7a:115c:a1e0::1"]);
+    assert.equal(network.selfDnsName, "mac-mini.tailnet.ts.net");
+    assert.equal(await network.admits("100.64.0.9"), true);
+    assert.equal(network.deviceForIp("FD7A:115C:A1E0::9")?.id, "iphone");
+    assert.equal(network.deviceForIp("fd7a:115c:a1e0::1")?.id, "mac-mini");
+  });
+
+  test("belong to the four devices, also to one that has just joined", async (t) => {
+    const refusals = t.mock.method(console, "error", () => {});
+    const network = new FakeNetwork();
+    assert.equal(await network.admits("127.0.0.1"), true);
+    network.peers = { phone, server: { DNSName: "server.tailnet.ts.net.", TailscaleIPs: ["100.64.0.50"] } };
+    assert.equal(await network.admits("::ffff:100.64.0.9"), true);
+    for (let i = 0; i < 2; i++) assert.equal(await network.admits("100.64.0.50"), false);
+    assert.equal(network.deviceForIp("100.64.0.50"), null);
+    assert.equal(refusals.mock.callCount(), 1);
+  });
+});
+
 describe("telemetry for new viewers", () => {
   const mac = { id: "macbook-air", online: true, isHost: false, supportsTelemetry: true } as FleetDevice;
   class Viewer extends EventEmitter {
@@ -95,9 +132,14 @@ describe("telemetry for new viewers", () => {
   function start() {
     const device = { ...mac };
     let read = () => {};
+    const scans: string[] = [];
     const network = { devices: [device], refresh: async () => [device] };
     const live = {
-      agents: { sessions: [], sample: async () => [] },
+      agents: {
+        sessions: [],
+        sample: async () => (scans.push("full"), []),
+        track: async () => void scans.push("ps"),
+      },
       traffic: async () => ({}),
       t3: async () => ({}),
       telemetry: () =>
@@ -119,7 +161,7 @@ describe("telemetry for new viewers", () => {
       hub.connect(viewer as unknown as WebSocket, "iPhone");
       return viewer;
     };
-    return { device, connect, read: () => read() };
+    return { hub, scans, device, connect, read: () => read() };
   }
 
   test("is repeated only while it is recent", async (t) => {
@@ -133,6 +175,26 @@ describe("telemetry for new viewers", () => {
     assert.equal(connect().telemetry, 1);
     t.mock.timers.setTime(Date.UTC(2026, 0, 1, 1));
     assert.equal(connect().telemetry, 0);
+  });
+
+  test("comes with a full look at the agents, which nobody needs otherwise", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const { hub, scans, connect } = start();
+    hub.start();
+    t.after(() => hub.stop());
+    await settle();
+    t.mock.timers.tick(60_000);
+    await settle();
+    assert.ok(scans.length >= 2 && scans.every((scan) => scan === "ps"), String(scans));
+    scans.length = 0;
+    const viewer = connect();
+    // The old list would be shown as the current one.
+    assert.ok(!viewer.events.some((event) => event.type === "agents"));
+    await settle();
+    assert.ok(viewer.events.some((event) => event.type === "agents"));
+    t.mock.timers.tick(10_000);
+    await settle();
+    assert.deepEqual(scans, ["full", "full"]);
   });
 
   test("is dropped when the Mac went offline during the reading", async () => {

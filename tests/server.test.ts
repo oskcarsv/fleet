@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -41,6 +52,7 @@ process.env.FLEET_CONFIG = join(base, "settings", "config.json");
 process.env.TMUX_TMPDIR = base;
 delete process.env.TMUX;
 const { createApp } = await import("../server/app.ts");
+const { Network } = await import("../server/tailscale/network.ts");
 const { AppControl } = await import("../server/services/app-control.ts");
 const { ProcessControl } = await import("../server/services/process-control.ts");
 const { processId } = await import("../server/collectors/agents/processes.ts");
@@ -55,6 +67,18 @@ const agent = {
 };
 const agentId = processId(agent, 1000);
 const signals: string[] = [];
+/** This Mac and an iPhone, next to a machine that is not part of the fleet. */
+class FakeNetwork extends Network {
+  override async status() {
+    const node = (name: string, last: number) => ({
+      DNSName: `${name}.tailnet.ts.net.`,
+      TailscaleIPs: [`100.64.0.${last}`, `fd7a:115c:a1e0::${last}`],
+      Online: true,
+    });
+    const Peer = { phone: node("iphone", 9), server: node("build-server", 50) };
+    return { BackendState: "Running", MagicDNSSuffix: "tailnet.ts.net", Self: node("mac-mini", 1), Peer };
+  }
+}
 let app: FleetApp;
 let server: Server;
 let origin: string;
@@ -62,6 +86,7 @@ let port: number;
 
 before(async () => {
   app = createApp({
+    network: new FakeNetwork(),
     clientDir,
     idleBodyMs: 300,
     apps: new AppControl(
@@ -98,7 +123,7 @@ before(async () => {
 });
 
 after(async () => {
-  app.stop();
+  await app.stop();
   server.close();
   server.closeAllConnections();
   await rm(base, { recursive: true, force: true });
@@ -305,12 +330,31 @@ describe("request guard", () => {
     assert.equal((await raw("/api/health", { Origin: "https://evil.example" })).status, 403);
     assert.equal((await raw("/api/health", { Origin: "null" })).status, 403);
     assert.equal((await raw("/api/health", { "Sec-Fetch-Site": "cross-site" })).status, 403);
+    for (const path of ["/./api/health", "/x/../api/health", "/%2e/api/health"]) {
+      assert.equal((await raw(path)).status, 200);
+      assert.equal((await raw(path, { "Sec-Fetch-Site": "cross-site" })).status, 403, path);
+    }
+    for (const host of ["mac-mini", "mac-mini.tailnet.ts.net:8443", "100.64.0.1", "[fd7a:115c:a1e0::1]:1"]) {
+      assert.equal((await raw("/api/health", { Host: host })).status, 200, host);
+    }
+    for (const host of ["user@localhost", "localhost/x", "0x7f000001", "localhost:", "[::1"]) {
+      assert.equal((await raw("/api/health", { Host: host })).status, 403, host);
+    }
     assert.equal((await raw("/api/health", { "Tailscale-Funnel-Request": "?1" })).status, 403);
   });
 
   test("checks the address forwarded by tailscale serve", async () => {
-    assert.equal((await raw("/api/health", { "X-Forwarded-For": "100.64.0.9" })).status, 200);
-    assert.equal((await raw("/api/health", { "X-Forwarded-For": "203.0.113.9" })).status, 403);
+    const from = async (ip: string) => (await raw("/api/health", { "X-Forwarded-For": ip })).status;
+    assert.equal(await from("100.64.0.9"), 200);
+    assert.equal(await from("fd7a:115c:a1e0::9"), 200);
+    assert.equal(await from("203.0.113.9"), 403);
+  });
+
+  test("lets only the four devices in, not the whole tailnet", async () => {
+    const headers = { "X-Forwarded-For": "100.64.0.50" };
+    const { status, body } = await raw("/api/health", headers);
+    assert.deepEqual([status, (JSON.parse(body) as { code: string }).code], [403, "ip_forbidden"]);
+    assert.equal(await rejected("/ws/terminal?device=mac-mini", { ...headers, Origin: origin }), 403);
   });
 
   test("does not accept a plain HTTP page behind the HTTPS proxy", async () => {
@@ -421,7 +465,7 @@ describe("files", () => {
     const html = await fetch(files(join(root, "page.html")));
     assert.match(html.headers.get("content-type")!, /^text\/plain/);
     const svg = await fetch(files(join(root, "image.svg")));
-    assert.match(svg.headers.get("content-security-policy")!, /sandbox/);
+    assert.match(svg.headers.get("content-security-policy")!, /frame-ancestors 'self'; sandbox/);
     const download = await fetch(files(join(root, "hello.txt"), "&download=1"));
     assert.match(download.headers.get("content-disposition")!, /^attachment/);
     assert.equal(await download.text(), "hello world");
@@ -443,6 +487,12 @@ describe("files", () => {
     assert.equal(await readFile(join(root, "docs", "año 1.txt"), "utf8"), "one");
     assert.equal((await upload("año 1.txt", "two", "&overwrite=1")).status, 201);
     assert.equal(await readFile(join(root, "docs", "año 1.txt"), "utf8"), "two");
+    // What replaces a private file or a script gets the same permissions.
+    for (const mode of [0o600, 0o755]) {
+      await chmod(join(root, "docs", "año 1.txt"), mode);
+      assert.equal((await upload("año 1.txt", "two", "&overwrite=1")).status, 201);
+      assert.equal((await stat(join(root, "docs", "año 1.txt"))).mode & 0o777, mode);
+    }
     assert.equal((await upload("../evil.txt", "x")).status, 400);
     assert.deepEqual(await readdir(join(root, "docs")), ["año 1.txt"]);
   });

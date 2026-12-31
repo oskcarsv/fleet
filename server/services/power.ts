@@ -8,7 +8,7 @@ import { wake } from "./wake.ts";
 // macOS has no public "lock now" command. This is the call behind the Apple
 // menu item; if it ever disappears, turning the display off locks the Mac
 // according to its "Require password" setting.
-const LOCK = `/usr/bin/python3 -c 'import ctypes; ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login").SACLockScreenImmediate()' 2>/dev/null || pmset displaysleepnow`;
+const LOCK = `/usr/bin/python3 -I -c 'import ctypes; ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login").SACLockScreenImmediate()' 2>/dev/null || pmset displaysleepnow`;
 
 const COMMANDS: Record<Exclude<PowerAction, "wake">, { script: string; done: string }> = {
   lock: { script: LOCK, done: "Lock requested" },

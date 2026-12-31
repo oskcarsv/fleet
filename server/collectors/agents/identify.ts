@@ -29,7 +29,10 @@ export function identifyAgent(command: string): AgentKind | null {
   const words = command.split(/\s+/);
   let program = basename(words[0] ?? "");
   if (/^(node|bun|deno)$/.test(program)) {
-    const script = words.slice(1).find((word) => !word.startsWith("-")) ?? "";
+    const at = words.findIndex((word, i) => i > 0 && !word.startsWith("-"));
+    // What follows these is code, not the name of a script.
+    if (words.slice(1, at).some((word) => /^(-e|-p|-pe|--eval|--print)(=|$)/.test(word))) return null;
+    const script = words[at] ?? "";
     program = /@anthropic-ai\/claude-code/.test(script)
       ? "claude"
       : basename(script).replace(/\.[cm]?js$/, "");

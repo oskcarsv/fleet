@@ -9,7 +9,7 @@ It is made for exactly four devices:
 - **iPad Air (M3)** (e.g. `your-ipad.tailnet.ts.net`) — Tablet client
 - **iPhone 17 Pro** (e.g. `your-iphone.tailnet.ts.net`) — Mobile client
 
-Fleet finds the devices in `tailscale status --json`: a device matches when its Tailscale machine name (or else its host name) contains "mac mini", "macbook air", "ipad" or "iphone", with or without spaces and hyphens. Rename a machine in the Tailscale admin console if it is missing.
+Fleet finds the devices in `tailscale status --json`: a device matches when its Tailscale machine name contains "mac mini", "macbook air", "ipad" or "iphone", with or without spaces and hyphens, and it belongs to the same Tailscale user as the host. Only these devices can open Fleet. Rename a machine in the Tailscale admin console if it is missing.
 
 ## Features
 
@@ -28,7 +28,7 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
         ▼
  Tailscale Serve :8443 ──► Fleet server :4848 on the Mac mini
                              │
-                             ├─ http/        guard: client IP, Host, Origin
+                             ├─ http/        guard: device, Host, Origin
                              ├─ routes/      JSON API and WebSockets
                              ├─ collectors/  telemetry, agents, services, traffic ──► ps, lsof, tailscale
                              └─ services/    files, clipboard, power, terminal, tmux, screen,
@@ -129,16 +129,17 @@ Wake-on-LAN only reaches a Mac on the same local network as the Mac mini, with "
 
 ## Security
 
-**Fleet has no login. Every device that can reach it gets a shell as the user running it.** The tailnet is the boundary, so limit who can reach the Mac mini with Tailscale ACLs, and never use Tailscale Funnel for Fleet.
+**Fleet has no login. Each of the four devices gets a shell as the user running it.** Whoever holds an unlocked one, or can rename your machines in Tailscale, has that shell too. Limit who can reach the Mac mini with Tailscale ACLs as well, and never use Tailscale Funnel for Fleet.
 
-Inside that boundary, Fleet
+Fleet
 
-- listens on loopback and the Tailscale address only, and refuses other client addresses;
+- listens on loopback and the Tailscale address only, and answers only the Mac mini itself and the addresses of the four devices. Other machines on the tailnet are refused, also when they claim the name of one: machines of other users and shared ones never count;
 - checks `Host` and `Origin`, so that websites open on your devices cannot use it;
-- keeps file access inside one folder, also through symbolic links;
+- keeps file access inside one folder, also through symbolic links, and keeps the permissions of a file that an upload replaces;
 - asks before power actions, and before it opens or quits an app, stops a process or sends a message. The server accepts only listed apps, and only agent processes that it finds itself;
 - keeps clipboard text in memory only, and leaves signing in to Screen Sharing to macOS;
-- asks for the Screen Sharing user name and password on every connection, also after an app switch on iOS has ended one. They stay in the memory of the page until macOS has answered, and are never stored, logged or used again. Fleet only signs in the way Apple does, which encrypts them for the Mac before they leave the browser, and gives up when the Mac does not answer. When the browser goes away, Fleet ends the signed-in connection to the Mac.
+- asks for the Screen Sharing user name and password on every connection, also after an app switch on iOS has ended one. They stay in the memory of the page until macOS has answered, and are never stored, logged or used again. Fleet only signs in the way Apple does, which encrypts them for the Mac before they leave the browser, and gives up when the Mac does not answer. When the browser goes away, Fleet ends the signed-in connection to the Mac;
+- ends what it has started. Shells and SSH connections close with their page and with Fleet, `tmux` sessions and `nohup` jobs go on. A page that stays hidden for a minute disconnects, unless it mirrors the clipboard, and without viewers Fleet only reads the process list and the Tailscale status twice a minute.
 
 Read [ops/SECURITY_CHECKLIST.md](./ops/SECURITY_CHECKLIST.md) before you install it. It lists the known limits too.
 

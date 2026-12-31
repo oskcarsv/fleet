@@ -1,11 +1,11 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import type { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 import type { FleetDevice, TerminalClientMessage, TerminalServerMessage } from "../../shared/types.ts";
 import { HttpError } from "../lib/errors.ts";
-import { hasPipes, shellQuote } from "../lib/exec.ts";
+import { hasPipes, shellQuote, until } from "../lib/exec.ts";
 import { REMOTE_PATH, sshArgs } from "../lib/ssh.ts";
 
 const BRIDGE = fileURLToPath(new URL("../pty_bridge.py", import.meta.url));
@@ -16,6 +16,16 @@ const HIGH_WATER = 1024 * 1024;
 const MAX_PENDING_INPUT = 8 * 1024 * 1024;
 /** The bridge gives the shell two seconds to hang up. */
 const HANG_UP_MS = 5000;
+/** Far more than anyone needs. Stops a page that keeps opening terminals. */
+const MAX_TERMINALS = 32;
+
+const bridges = new Set<ChildProcess>();
+
+/** Waits until the shells of closed terminals have hung up. */
+export async function endTerminals(graceMs: number): Promise<void> {
+  await until(() => bridges.size === 0, graceMs);
+  for (const bridge of bridges) bridge.kill(); // It goes on to hang up by itself.
+}
 
 export interface TerminalOptions {
   /** tmux session to attach to. */
@@ -77,6 +87,9 @@ function sizeWriter(control: Writable): (cols: number, rows: number) => void {
 }
 
 export function openTerminal(ws: WebSocket, device: FleetDevice, options: TerminalOptions): void {
+  if (bridges.size >= MAX_TERMINALS) {
+    throw new HttpError("Too many terminals are open. Close some first.", "too_many", 429);
+  }
   const env: NodeJS.ProcessEnv = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" };
   // Fleet may itself be started inside tmux, which would refuse to nest.
   delete env.TMUX;
@@ -95,6 +108,7 @@ export function openTerminal(ws: WebSocket, device: FleetDevice, options: Termin
     ws.close();
   });
   if (!hasPipes(child)) return; // The error follows.
+  bridges.add(child);
   const stdin = child.stdin!;
   const stdout = child.stdout!;
   const resize = sizeWriter(child.stdio[3] as Writable);
@@ -109,6 +123,7 @@ export function openTerminal(ws: WebSocket, device: FleetDevice, options: Termin
     if (ws.bufferedAmount > HIGH_WATER) stdout.pause();
   });
   child.on("close", (code) => {
+    bridges.delete(child);
     clearTimeout(hangUp);
     send({ type: "exit", code });
     ws.close();

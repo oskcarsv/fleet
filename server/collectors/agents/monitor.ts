@@ -15,12 +15,28 @@ export class AgentMonitor {
     return this.#sessions;
   }
 
+  /** The agents with their folders and branches. */
   readonly sample = shareWhilePending(() => this.#sample());
+  /** Only what is needed to notice a stall later. Costs a single ps. */
+  readonly track = shareWhilePending(() => this.#track());
+
+  async #track() {
+    const { at, rows } = await readProcesses();
+    const history = new Map<string, History>();
+    const agents = groupAgents(rows).map((group) => {
+      const known = [...this.#history].find(([id]) => isProcess(id, group.root, at));
+      const id = known?.[0] ?? processId(group.root, at);
+      const { cpuPercent, health, next } = assess(group, known?.[1], at * 1000);
+      history.set(id, next);
+      return { ...group, id, cpuPercent, health };
+    });
+    this.#history = history;
+    return agents;
+  }
 
   async #sample(): Promise<CodingAgentSession[]> {
-    const { at, rows } = await readProcesses();
-    const groups = groupAgents(rows);
-    const directories = await workingDirectories(groups.map((group) => group.root.pid));
+    const agents = await this.track();
+    const directories = await workingDirectories(agents.map(({ root }) => root.pid));
     const branches = new Map<string, string>();
     const folders = new Map<string, string>();
     await Promise.all(
@@ -34,14 +50,7 @@ export class AgentMonitor {
         if (result?.code === 0 && result.stdout.trim()) branches.set(directory, result.stdout.trim());
       }),
     );
-    const now = at * 1000;
-    const history = new Map<string, History>();
-    this.#sessions = groups.map((group) => {
-      const { root, agent, tree } = group;
-      const known = [...this.#history].find(([id]) => isProcess(id, root, at));
-      const id = known?.[0] ?? processId(root, at);
-      const { cpuPercent, health, next } = assess(group, known?.[1], now);
-      history.set(id, next);
+    this.#sessions = agents.map(({ root, agent, tree, id, cpuPercent, health }) => {
       const directory = directories.get(root.pid);
       const conversation = conversationId(root.command);
       const inProject = directory && directory !== "/" && directory !== homedir();
@@ -62,7 +71,6 @@ export class AgentMonitor {
         ...(conversation && { conversation }),
       };
     });
-    this.#history = history;
     return this.#sessions;
   }
 }

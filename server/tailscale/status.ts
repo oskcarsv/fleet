@@ -87,19 +87,17 @@ function matchDeviceIdFromLabel(label: string): DeviceId | null {
   return null;
 }
 
-function matchPeerDeviceId(node: Record<string, unknown>): DeviceId | null {
-  if (typeof node.DNSName === "string") {
-    const cleanDns = stripTrailingDots(node.DNSName);
-    const firstLabel = cleanDns.split(".")[0] ?? "";
-    const dnsMatch = matchDeviceIdFromLabel(firstLabel);
-    if (dnsMatch !== null) {
-      return dnsMatch;
-    }
-  }
-  if (typeof node.HostName === "string") {
+/**
+ * Goes by the name in Tailscale. Each machine reports its host name itself and could claim
+ * any, so that one counts only for this Mac, or while there is no name in Tailscale.
+ */
+function matchNodeDeviceId(node: Record<string, unknown>, isHost: boolean): DeviceId | null {
+  const dnsName = typeof node.DNSName === "string" ? stripTrailingDots(node.DNSName) : "";
+  const match = matchDeviceIdFromLabel(dnsName.split(".")[0] ?? "");
+  if (match === null && (isHost || dnsName === "") && typeof node.HostName === "string") {
     return matchDeviceIdFromLabel(node.HostName);
   }
-  return null;
+  return match;
 }
 
 function parseDeviceOs(rawOs: unknown, fallback: DeviceOS): DeviceOS {
@@ -116,20 +114,11 @@ function parseDeviceOs(rawOs: unknown, fallback: DeviceOS): DeviceOS {
   return "unknown";
 }
 
-function extractIpv4TailscaleIp(node: Record<string, unknown>): string {
-  if (!Array.isArray(node.TailscaleIPs)) {
-    return "";
-  }
-  for (const entry of node.TailscaleIPs) {
-    if (typeof entry !== "string") {
-      continue;
-    }
-    const normalized = normalizeIp(entry);
-    if (isIP(normalized) === 4 && isTailscaleIp(normalized)) {
-      return normalized;
-    }
-  }
-  return "";
+/** The IPv4 and IPv6 addresses of a machine on the tailnet. */
+function tailscaleIps(node: Record<string, unknown>): string[] {
+  const entries: unknown[] = Array.isArray(node.TailscaleIPs) ? node.TailscaleIPs : [];
+  const ips = entries.filter((entry) => typeof entry === "string").map(normalizeIp);
+  return [...new Set(ips.filter(isTailscaleIp))];
 }
 
 function parseLastSeen(value: unknown): string | null {
@@ -166,15 +155,29 @@ function tailnetSuffix(status: Record<string, unknown>): string | null {
   return typeof suffix === "string" && suffix !== "" ? stripTrailingDots(suffix).toLowerCase() : null;
 }
 
-/** Machines shared from another tailnet choose their own names, so they could pose as a fleet device. */
-function isForeign(node: Record<string, unknown>, suffix: string | null): boolean {
+const isTagged = (node: Record<string, unknown>) => Array.isArray(node.Tags) && node.Tags.length > 0;
+
+/**
+ * Machines of other people choose their own names, so they could pose as a fleet device: those
+ * shared from another tailnet, and those of other users of this one. Tagged machines belong to
+ * no user; only an administrator can approve a tag.
+ */
+function isForeign(
+  node: Record<string, unknown>,
+  self: Record<string, unknown> | null,
+  suffix: string | null,
+): boolean {
   if (node.ShareeNode === true) {
     return true;
   }
-  if (suffix === null || typeof node.DNSName !== "string" || node.DNSName === "") {
+  const dnsName = typeof node.DNSName === "string" ? stripTrailingDots(node.DNSName).toLowerCase() : "";
+  if (suffix !== null && !dnsName.endsWith(`.${suffix}`)) {
+    return true;
+  }
+  if (self === null || typeof self.UserID !== "number" || isTagged(self) || isTagged(node)) {
     return false;
   }
-  return !stripTrailingDots(node.DNSName).toLowerCase().endsWith(`.${suffix}`);
+  return node.UserID !== self.UserID;
 }
 
 export interface MatchedCandidate {
@@ -183,53 +186,46 @@ export interface MatchedCandidate {
   online: boolean;
 }
 
+/** Every entry that stands for a fleet device, this Mac first. A replaced phone may have left an old one. */
+function fleetNodes(status: Record<string, unknown>): (MatchedCandidate & { id: DeviceId })[] {
+  const running = status.BackendState === "Running";
+  const suffix = tailnetSuffix(status);
+  const self = asRecord(status.Self);
+  const peers = Object.values(asRecord(status.Peer) ?? {})
+    .map(asRecord)
+    .filter((node) => node !== null && !isForeign(node, self, suffix));
+  return [self, ...peers].flatMap((node) => {
+    if (node === null) return [];
+    const isHost = node === self;
+    const id = matchNodeDeviceId(node, isHost);
+    const online = running && (isHost ? node.Online !== false : node.Online === true);
+    return id === null ? [] : [{ id, node, isHost, online }];
+  });
+}
+
 /** The raw `tailscale status` entry of each fleet device that is on the tailnet. */
 export function matchFleetNodes(raw: unknown): Map<DeviceId, MatchedCandidate> {
   const matched = new Map<DeviceId, MatchedCandidate>();
-  const status = unwrapStatusObject(raw);
-  if (status === null) {
-    return matched;
-  }
-  const backendRunning = status.BackendState === "Running";
-  const suffix = tailnetSuffix(status);
-
-  const consider = (node: Record<string, unknown>, isHost: boolean): void => {
-    const deviceId = matchPeerDeviceId(node);
-    if (deviceId === null) {
-      return;
-    }
-    const nodeOnline = isHost ? node.Online !== false : node.Online === true;
-    const online = backendRunning && nodeOnline;
-    const candidate: MatchedCandidate = { node, isHost, online };
-    const existing = matched.get(deviceId);
-    if (!existing) {
-      matched.set(deviceId, candidate);
-      return;
-    }
-    // Prefer an online entry over an offline one; if tied, prefer Self (isHost).
-    if (candidate.online && !existing.online) {
-      matched.set(deviceId, candidate);
-    } else if (candidate.online === existing.online && candidate.isHost && !existing.isHost) {
-      matched.set(deviceId, candidate);
-    }
-  };
-
-  const selfNode = asRecord(status.Self);
-  if (selfNode !== null) {
-    consider(selfNode, true);
-  }
-
-  const peersObj = asRecord(status.Peer);
-  if (peersObj !== null) {
-    for (const peerValue of Object.values(peersObj)) {
-      const peerNode = asRecord(peerValue);
-      if (peerNode !== null && !isForeign(peerNode, suffix)) {
-        consider(peerNode, false);
-      }
+  for (const { id, ...candidate } of fleetNodes(unwrapStatusObject(raw) ?? {})) {
+    const existing = matched.get(id);
+    // Prefer an online entry over an offline one, but nothing takes the place of this Mac.
+    if (!existing || (candidate.online && !existing.online && !existing.isHost)) {
+      matched.set(id, candidate);
     }
   }
-
   return matched;
+}
+
+/**
+ * Which device each address belongs to, for all entries of the four devices, online or not:
+ * Tailscale can be late to notice that one is back. Null while Tailscale is not running.
+ */
+export function fleetAddresses(raw: unknown): Map<string, DeviceId> | null {
+  const status = unwrapStatusObject(raw);
+  if (status?.BackendState !== "Running") {
+    return null;
+  }
+  return new Map(fleetNodes(status).flatMap(({ id, node }) => tailscaleIps(node).map((ip) => [ip, id])));
 }
 
 export function parseTailscaleStatus(raw: unknown): FleetDevice[] {
@@ -244,7 +240,7 @@ export function parseTailscaleStatus(raw: unknown): FleetDevice[] {
       id: spec.id,
       name: spec.name,
       dnsName,
-      tailscaleIp: extractIpv4TailscaleIp(match.node),
+      tailscaleIp: tailscaleIps(match.node).find((ip) => isIP(ip) === 4) ?? "",
       os: parseDeviceOs(match.node.OS, spec.defaultOs),
       online: match.online,
       isHost: match.isHost,
@@ -258,27 +254,7 @@ export function parseTailscaleStatus(raw: unknown): FleetDevice[] {
 }
 
 export function findSelfTailscaleIps(raw: unknown): string[] {
-  const status = unwrapStatusObject(raw);
-  if (status === null) {
-    return [];
-  }
-  const selfNode = asRecord(status.Self);
-  if (selfNode === null || !Array.isArray(selfNode.TailscaleIPs)) {
-    return [];
-  }
-  const result: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of selfNode.TailscaleIPs) {
-    if (typeof entry !== "string") {
-      continue;
-    }
-    const normalized = normalizeIp(entry);
-    if (isTailscaleIp(normalized) && !seen.has(normalized)) {
-      seen.add(normalized);
-      result.push(normalized);
-    }
-  }
-  return result;
+  return tailscaleIps(asRecord(unwrapStatusObject(raw)?.Self) ?? {});
 }
 
 export function findSelfDnsName(raw: unknown): string | null {

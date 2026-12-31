@@ -22,6 +22,9 @@ function onlyOnline<T>(values: Record<string, T>, devices: FleetDevice[]): Recor
   );
 }
 
+/** A page that nobody sees keeps the Macs busy for nothing. */
+const HIDDEN_MS = 60_000;
+
 /** Live state of the whole fleet, from one WebSocket that reconnects by itself. */
 export function useFleet() {
   const [devices, setDevices] = useState<FleetDevice[]>(),
@@ -36,7 +39,10 @@ export function useFleet() {
   const socket = useRef<WebSocket | null>(null);
   useEffect(() => {
     let timer: number,
-      delay = 500;
+      hidden: number | undefined,
+      delay = 500,
+      /** The clipboard of the host is only watched while a page is connected, so that one stays. */
+      syncing = false;
     function connect() {
       clearTimeout(timer);
       const old = socket.current;
@@ -65,6 +71,8 @@ export function useFleet() {
             break;
           case "clipboard":
             setClipboard(m.clipboard);
+            syncing = m.clipboard.macSyncEnabled;
+            if (document.hidden) rest();
             break;
           case "telemetry":
             setStats((v) => ({ ...v, [m.telemetry.deviceId]: m.telemetry }));
@@ -85,20 +93,35 @@ export function useFleet() {
         }
       };
     }
+    function drop() {
+      clearTimeout(timer);
+      const old = socket.current;
+      socket.current = null;
+      old?.close();
+    }
+    /** Disconnects a hidden page after a while. */
+    function rest() {
+      if (syncing) {
+        clearTimeout(hidden);
+        hidden = undefined;
+      } else hidden ??= window.setTimeout(drop, HIDDEN_MS);
+    }
     function resume() {
-      if (!document.hidden) {
+      clearTimeout(hidden);
+      hidden = undefined;
+      if (document.hidden) rest();
+      else {
         setStatus("Refreshing");
         connect();
       }
     }
     connect();
+    if (document.hidden) rest();
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("online", resume);
     return () => {
-      clearTimeout(timer);
-      const old = socket.current;
-      socket.current = null;
-      old?.close();
+      clearTimeout(hidden);
+      drop();
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("online", resume);
     };

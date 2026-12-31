@@ -21,6 +21,11 @@ export function sshArgs(device: FleetDevice, interactive = false): string[] {
     "ServerAliveCountMax=3",
     "-o",
     "StrictHostKeyChecking=accept-new",
+    // A shared connection would outlive the command that opened it, or end with it for all others.
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ControlPath=none",
     "-o",
     "ForwardAgent=no",
     "-o",

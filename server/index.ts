@@ -58,12 +58,12 @@ setInterval(() => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
-    app.stop();
+    // Connections that carry a file need a moment to end their SSH as well.
+    const stopped = Promise.all([app.stop(), new Promise((resolve) => setTimeout(resolve, 200))]);
     for (const server of servers.values()) {
       server.close();
       server.closeAllConnections();
     }
-    // Gives terminal bridges a moment to hang up their shells.
-    setTimeout(() => process.exit(0), 200);
+    void stopped.finally(() => process.exit(0));
   });
 }

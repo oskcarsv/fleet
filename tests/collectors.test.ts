@@ -38,6 +38,9 @@ describe("agents", () => {
     assert.equal(identifyAgent("/opt/bin/copilot")?.provider, "copilot");
     assert.equal(identifyAgent("/bin/zsh -c echo claude"), null);
     assert.equal(identifyAgent("vim codex.md"), null);
+    for (const flag of ["-e", "-p", "--eval", "--print"])
+      assert.equal(identifyAgent(`node --no-warnings ${flag} claude`), null, flag);
+    assert.equal(identifyAgent("node /opt/bin/claude -p hello")?.provider, "claude");
   });
 
   test("reads the conversation from a command line only when it is certain", () => {
@@ -144,6 +147,7 @@ describe("parsers", () => {
     assert.deepEqual(parseTmuxSessions("2 1 0 my work\n"), [
       { name: "my work", windows: 2, attached: true, createdAt: "1970-01-01T00:00:00.000Z" },
     ]);
+    assert.deepEqual(parseTmuxSessions("1 0 99999999999999 broken\n"), []);
     assert.deepEqual(parseRange("bytes=-3", 10), { start: 7, end: 9 });
     assert.equal(parseRange("bytes=5-2", 10), "invalid");
     assert.equal(parseRange(undefined, 10), null);

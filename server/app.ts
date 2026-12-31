@@ -14,6 +14,7 @@ import { sendError, sendJson, setSecurityHeaders } from "./http/respond.ts";
 import { sendStatic } from "./http/static.ts";
 import { config } from "./lib/config.ts";
 import { HttpError } from "./lib/errors.ts";
+import { endPrograms } from "./lib/exec.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { appIconRoutes } from "./routes/app-icons.ts";
 import { clipboardRoutes } from "./routes/clipboard.ts";
@@ -27,10 +28,13 @@ import { AppIcons } from "./services/app-icons.ts";
 import { EventHub } from "./services/event-hub.ts";
 import { macPasteboard, type Pasteboard } from "./services/pasteboard.ts";
 import { ProcessControl } from "./services/process-control.ts";
+import { endTerminals } from "./services/terminal.ts";
 import { Network } from "./tailscale/network.ts";
 
 const HEARTBEAT_MS = 25_000;
 const IDLE_BODY_MS = 120_000;
+/** launchd ends Fleet by force after five seconds. */
+const STOP_MS = 3000;
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 export interface FleetApp {
@@ -38,10 +42,12 @@ export interface FleetApp {
   createServer(): Server;
   network: Network;
   start(): Promise<void>;
-  stop(): void;
+  /** Closes all connections and waits, for a few seconds at most, until nothing that Fleet started is left. */
+  stop(): Promise<void>;
 }
 
 export interface AppOptions {
+  network?: Network;
   pasteboard?: Pasteboard;
   apps?: AppControl;
   processes?: ProcessControl;
@@ -56,7 +62,7 @@ export function createApp(options: AppOptions = {}): FleetApp {
     clientDir = config.clientDir,
     idleBodyMs = IDLE_BODY_MS,
   } = options;
-  const network = new Network();
+  const network = options.network ?? new Network();
   const live = new LiveData(network);
   const processes = options.processes ?? new ProcessControl(live.agents.sample);
   const hub = new EventHub(network, live, pasteboard);
@@ -76,7 +82,7 @@ export function createApp(options: AppOptions = {}): FleetApp {
   async function handle(req: IncomingMessage, res: ServerResponse) {
     setSecurityHeaders(res);
     try {
-      const client = authorize(req, network, "http");
+      const client = await authorize(req, network, "http");
       const { pathname, searchParams: query } = parseUrl(req);
       const method = req.method === "HEAD" ? "GET" : req.method;
       if (method !== "GET") limitIdleBody(req, idleBodyMs);
@@ -97,7 +103,7 @@ export function createApp(options: AppOptions = {}): FleetApp {
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     socket.on("error", () => socket.destroy());
     try {
-      const client = authorize(req, network, "websocket");
+      const client = await authorize(req, network, "websocket");
       const { pathname, searchParams: query } = parseUrl(req);
       const connect = await findSocket(pathname, query, client);
       wss.handleUpgrade(req, socket, head, (ws) => {
@@ -134,10 +140,11 @@ export function createApp(options: AppOptions = {}): FleetApp {
         }
       }, HEARTBEAT_MS);
     },
-    stop() {
+    async stop() {
       clearInterval(heartbeat);
       hub.stop();
       for (const ws of wss.clients) ws.terminate();
+      await Promise.all([endTerminals(STOP_MS), endPrograms(STOP_MS)]);
     },
   };
 }

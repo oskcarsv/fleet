@@ -111,14 +111,17 @@ async function saveUpload(req: IncomingMessage, { directory, name, overwrite }: 
   const parent = await jailed(directory);
   if (!(await stat(parent)).isDirectory()) throw new HttpError("Not a folder", "not_a_directory", 400);
   const target = join(parent, name);
-  if (!overwrite && (await lstat(target).catch(() => null))) {
+  const existing = await lstat(target).catch(() => null);
+  if (existing && !overwrite) {
     throw new HttpError("A file with this name already exists", "file_exists", 409);
   }
   // Written next to the target, so that a broken upload never replaces it.
   const partial = join(parent, `.fleet-upload-${randomUUID()}`);
   const { O_WRONLY, O_CREAT, O_EXCL } = constants;
-  const file = await open(partial, O_WRONLY | O_CREAT | O_EXCL | NO_LINKS, 0o644);
+  const file = await open(partial, O_WRONLY | O_CREAT | O_EXCL | NO_LINKS, existing ? 0o600 : 0o644);
   try {
+    // A private file stays private, and a script can still be run.
+    if (existing) await file.chmod(existing.isFile() ? existing.mode & 0o777 : 0o644);
     await pipeline(bodyOf(req), atMost(config.maxUploadBytes), file.createWriteStream()); // Also closes it.
     const info = await lstat(partial);
     if (overwrite) await rename(partial, target);

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,7 +23,16 @@ const base = await realpath(await mkdtemp(join(tmpdir(), "fleet-ssh-")));
 const root = join(base, "root");
 await mkdir(join(root, "locked"), { recursive: true });
 await mkdir(join(base, "bin"));
-await writeFile(join(base, "bin", "ssh"), '#!/bin/sh\nfor command; do :; done\nexec /bin/sh -c "$command"\n');
+await writeFile(
+  join(base, "bin", "ssh"),
+  `#!/bin/sh
+for command; do :; done
+echo call >> '${base}/calls'
+[ ! -f '${base}/slow' ] || sleep 0.3
+[ ! -f '${base}/answer' ] || exec cat '${base}/answer'
+exec /bin/sh -c "$command"
+`,
+);
 await chmod(join(base, "bin", "ssh"), 0o755);
 await writeFile(join(root, "taken.txt"), "first");
 process.env.PATH = `${join(base, "bin")}:${process.env.PATH}`;
@@ -88,6 +107,27 @@ test("leaves nothing behind when the browser goes away", async () => {
   await settle(1);
   upload.destroy();
   await settle(0);
+});
+
+test("believes only a size that is a number", async (t) => {
+  t.after(() => rm(join(base, "answer")));
+  for (const size of ["", "Infinity", "-1", "1.5", "99999999999999999999"]) {
+    await writeFile(join(base, "answer"), `/x/taken.txt\0${size}\n`);
+    assert.equal((await fetch(url("get", "taken.txt"))).status, 502, size);
+  }
+});
+
+test("does not start a download for a browser that has gone", async () => {
+  const calls = async () => (await readFile(join(base, "calls"), "utf8")).split("\n").length - 1;
+  await appendFile(join(base, "slow"), "");
+  const before = await calls();
+  const download = request(url("get", "taken.txt")).end();
+  download.on("error", () => {});
+  while ((await calls()) === before) await new Promise((resolve) => setTimeout(resolve, 10));
+  download.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await rm(join(base, "slow"));
+  assert.equal((await calls()) - before, 1); // It asked for the size, and for nothing after that.
 });
 
 test("reports a folder that may not be read instead of an empty one", async () => {

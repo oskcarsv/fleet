@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -124,6 +135,12 @@ describe("remote file scripts", () => {
     assert.equal(await readFile(join(root, "docs", "it's.txt"), "utf8"), "one");
     assert.equal(save({ overwrite: true }, "two").status, 0);
     assert.equal(await readFile(join(root, "docs", "it's.txt"), "utf8"), "two");
+    // What replaces a private file or a script gets the same permissions.
+    for (const mode of [0o600, 0o755]) {
+      await chmod(join(root, "docs", "it's.txt"), mode);
+      assert.equal(save({ overwrite: true }, "two").status, 0);
+      assert.equal((await stat(join(root, "docs", "it's.txt"))).mode & 0o777, mode);
+    }
     assert.equal(save({ directory: join(base, "root-2") }, "x").status, EXIT.outside);
     assert.deepEqual(await readdir(join(root, "docs")), ["it's.txt"]);
   });

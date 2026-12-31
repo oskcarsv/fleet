@@ -50,6 +50,20 @@ describe("Screen Sharing proxy", () => {
     });
   }
 
+  test("has a limit, and room again once a browser has gone", async () => {
+    const url = `ws://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const browsers = Array.from({ length: 16 }, () => new WebSocket(url));
+    await Promise.all(browsers.map((browser) => once(browser, "message")));
+    const [code] = (await once(new WebSocket(url), "close")) as [number];
+    assert.equal(code, 4503);
+    const freed = [...sockets].filter((socket) => !socket.destroyed);
+    for (const browser of browsers) browser.terminate();
+    await Promise.all(freed.map(closed));
+    const next = new WebSocket(url);
+    await once(next, "message");
+    next.terminate();
+  });
+
   test("never shares a connection between two browsers", async () => {
     sockets.clear();
     const url = `ws://127.0.0.1:${(proxy.address() as AddressInfo).port}`;

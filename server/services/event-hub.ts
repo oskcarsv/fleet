@@ -42,12 +42,15 @@ export class EventHub {
     this.#whileWatched(10_000, () => this.#pushT3());
     this.#whileWatched(3000, () => this.#pushTraffic());
     this.#whileWatched(1500, () => this.clipboard.poll(this.#network.hostDevice.name));
-    // Runs without clients too: spotting a stall needs uninterrupted history.
-    this.#every(10_000, () => this.#pushAgents());
+    this.#whileWatched(10_000, () => this.#pushAgents());
+    // Spotting a stall needs uninterrupted history, also while nobody watches.
+    this.#every(30_000, async () => {
+      if (this.#clients.size === 0) await this.#live.agents.track();
+    });
     if (loadSettings().clipboardSync) {
       this.clipboard.setSync(true).catch(() => console.error("Clipboard sync could not start"));
     }
-    inBackground("agent scan", this.#live.agents.sample());
+    inBackground("agent scan", this.#live.agents.track());
   }
 
   stop(): void {
@@ -67,7 +70,8 @@ export class EventHub {
       });
     });
     this.#send(ws, { type: "devices", devices: this.#network.devices });
-    this.#send(ws, { type: "agents", agents: this.#live.agents.sessions });
+    // Without other viewers the list is an old one. A new one follows.
+    if (!first) this.#send(ws, { type: "agents", agents: this.#live.agents.sessions });
     this.#send(ws, { type: "clipboard", clipboard: this.clipboard.state });
     for (const { at, event } of this.#telemetry.values()) {
       if (Math.abs(Date.now() - at) < RECENT_MS) this.#send(ws, event);

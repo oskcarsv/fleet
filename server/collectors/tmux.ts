@@ -6,13 +6,14 @@ export function parseTmuxSessions(output: string): TmuxSession[] {
   return output.split("\n").flatMap((line) => {
     // The name comes last because it may contain anything but a newline.
     const match = /^(\d+) (\d+) (\d+) (.+)$/.exec(line);
-    if (!match) return [];
+    const created = new Date(Number(match?.[3]) * 1000);
+    if (!match || Number.isNaN(created.getTime())) return [];
     return [
       {
         name: match[4]!,
         windows: Number(match[1]),
         attached: Number(match[2]) > 0,
-        createdAt: new Date(Number(match[3]) * 1000).toISOString(),
+        createdAt: created.toISOString(),
       },
     ];
   });

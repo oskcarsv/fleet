@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { HttpError } from "../lib/errors.ts";
 import { isAllowedClientIp, isLoopbackIp, normalizeIp } from "../security/ip.ts";
 import type { Network } from "../tailscale/network.ts";
+import { parseUrl } from "./request.ts";
 
 function header(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
@@ -11,11 +12,15 @@ function header(req: IncomingMessage, name: string): string | undefined {
 /**
  * Checks where a request comes from and returns the client IP.
  *
- * Fleet has no login, so besides the IP range it must stop websites open in a
+ * Fleet has no login, so besides the address it must stop websites open in a
  * browser on a trusted device from reaching it: the Host check defeats DNS
  * rebinding, the Origin check defeats cross-site WebSockets and form posts.
  */
-export function authorize(req: IncomingMessage, network: Network, kind: "http" | "websocket"): string {
+export async function authorize(
+  req: IncomingMessage,
+  network: Network,
+  kind: "http" | "websocket",
+): Promise<string> {
   const peer = req.socket.remoteAddress;
   if (!peer || !isAllowedClientIp(peer)) {
     throw new HttpError("Client address is not allowed", "ip_forbidden");
@@ -33,6 +38,9 @@ export function authorize(req: IncomingMessage, network: Network, kind: "http" |
       throw new HttpError("Client address is not allowed", "ip_forbidden");
     }
     client = normalizeIp(chain.at(-1) ?? peer);
+  }
+  if (!(await network.admits(client))) {
+    throw new HttpError("This device is not part of the fleet", "ip_forbidden");
   }
 
   const host = header(req, "host")?.toLowerCase() ?? "";
@@ -53,7 +61,7 @@ export function authorize(req: IncomingMessage, network: Network, kind: "http" |
     }
   }
   const site = header(req, "sec-fetch-site");
-  if (req.url?.startsWith("/api/") && (site === "cross-site" || site === "same-site")) {
+  if (parseUrl(req).pathname.startsWith("/api/") && (site === "cross-site" || site === "same-site")) {
     throw new HttpError("Cross-origin request blocked", "origin_forbidden");
   }
   return client;
@@ -64,12 +72,9 @@ function withoutDefaultPort(host: string, origin: string | undefined): string {
 }
 
 function isKnownHost(host: string, network: Network): boolean {
-  let name: string;
-  try {
-    name = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
-  } catch {
-    return false;
-  }
+  // Taken as it is: a URL parser would find "localhost" in "user@localhost" as well.
+  const name = /^(?:\[([0-9a-f:.]+)\]|([a-z0-9.-]+))(?::\d{1,5})?$/.exec(host)?.slice(1).join("");
+  if (!name) return false;
   if (name === "localhost" || name === "127.0.0.1" || name === "::1") return true;
   if (network.selfIps.some((ip) => normalizeIp(ip) === name)) return true;
   const dns = network.selfDnsName?.toLowerCase();

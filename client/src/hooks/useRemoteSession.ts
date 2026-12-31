@@ -20,8 +20,8 @@ export const focusCanvas = (rfb: RFB) => rfb.focus({ preventScroll: true });
 const APPLE_SIGN_IN = 30;
 const OTHER_SIGN_IN =
   "This Mac did not ask for a macOS user name and password in a safe way. In its Screen Sharing settings, turn off “VNC viewers may control screen with password”.";
-/** How long the Mac may take to answer a sign-in. */
-const SIGN_IN_MS = 20_000;
+/** How long the Mac may take to ask for a sign-in, and to answer it. */
+const ANSWER_MS = 20_000;
 
 interface Options {
   device: MacId;
@@ -60,6 +60,10 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
     setAttempt(0);
   }
   const disconnect = () => end("Disconnected");
+  function expectAnswer() {
+    clearTimeout(deadline.current);
+    deadline.current = window.setTimeout(() => end("The Mac did not answer in time. Try again."), ANSWER_MS);
+  }
 
   useEffect(() => {
     if (!attempt) return;
@@ -75,6 +79,7 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
       return;
     }
     client.current = r;
+    expectAnswer();
     cleanup.push(releaseLostButtons(node));
     r.scaleViewport = true;
     r.viewOnly = view;
@@ -86,6 +91,7 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
       cleanup.push(() => r.removeEventListener(type, fn));
     };
     listen("credentialsrequired", (e) => {
+      clearTimeout(deadline.current); // Typing may take as long as it needs.
       if (r._rfbAuthScheme === APPLE_SIGN_IN) setFields((e as CustomEvent).detail.types);
       else end(OTHER_SIGN_IN);
     });
@@ -152,10 +158,7 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
     disconnect,
     signIn(credentials: Credentials) {
       entered.current = credentials;
-      deadline.current = window.setTimeout(
-        () => end("The Mac did not answer in time. Try again."),
-        SIGN_IN_MS,
-      );
+      expectAnswer();
       client.current?.sendCredentials(credentials);
       setFields([]);
     },

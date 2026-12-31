@@ -108,7 +108,8 @@ exec head -c ${size} "$p"`;
 
 /**
  * Saves its input. A dropped connection looks like a normal end of input, so
- * the size is compared before the file is put in place. Prints the resolved
+ * the size is compared before the file is put in place. A replaced file passes
+ * its permissions on. Prints the resolved
  * folder, followed by NUL, and the modification time.
  */
 export function saveScript(
@@ -120,12 +121,15 @@ export function saveScript(
 target="\${p%/}/"${shellQuote(name)}
 [ -d "$target" ] && exit ${EXIT.exists}
 ${overwrite ? "" : `{ [ -e "$target" ] || [ -L "$target" ]; } && exit ${EXIT.exists}`}
+mode=
+${overwrite ? `[ -f "$target" ] && [ ! -L "$target" ] && mode=$(stat -f %Lp "$target") && umask 077` : ""}
 tmp="\${p%/}/"${shellQuote(`.fleet-upload-${id}`)}
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 set -C
 cat > "$tmp" || exit 1
 [ "$(stat -f %z "$tmp")" -eq ${size} ] || exit ${EXIT.incomplete}
+[ -z "$mode" ] || chmod "$mode" "$tmp" || exit 1
 modified=$(stat -f %m "$tmp")
 ${overwrite ? 'mv -f "$tmp" "$target" || exit 1' : `ln "$tmp" "$target" 2>/dev/null || exit ${EXIT.exists}`}
 printf '%s\\000%s' "$p" "$modified"`;

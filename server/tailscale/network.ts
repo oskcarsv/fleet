@@ -3,9 +3,15 @@ import { HttpError } from "../lib/errors.ts";
 import { run } from "../lib/exec.ts";
 import { rememberMac } from "../lib/settings.ts";
 import { shareWhilePending } from "../lib/share.ts";
-import { normalizeIp } from "../security/ip.ts";
+import { isLoopbackIp, normalizeIp } from "../security/ip.ts";
 import { tailscale } from "./cli.ts";
-import { findSelfDnsName, findSelfTailscaleIps, matchFleetNodes, parseTailscaleStatus } from "./status.ts";
+import {
+  fleetAddresses,
+  findSelfDnsName,
+  findSelfTailscaleIps,
+  matchFleetNodes,
+  parseTailscaleStatus,
+} from "./status.ts";
 
 const CACHE_MS = 4000;
 
@@ -14,6 +20,8 @@ export class Network {
   selfIps: string[] = [];
   selfDnsName: string | null = null;
   #devices: FleetDevice[] = parseTailscaleStatus(null);
+  #addresses = new Map<string, DeviceId>();
+  #lastRefused = "";
   #latency = new Map<DeviceId, number | null>();
   readonly #pings = new Map<DeviceId, Promise<number | null>>();
   #fetchedAt = -Infinity;
@@ -78,8 +86,14 @@ export class Network {
     if (host) Object.assign(host, { isHost: true, online: true });
     // What was measured before says nothing about a later connection.
     for (const { id, online } of this.#devices) if (!online) this.#latency.delete(id);
-    this.selfIps = findSelfTailscaleIps(status);
-    this.selfDnsName = findSelfDnsName(status);
+    const addresses = fleetAddresses(status);
+    // Without an answer the last ones stay valid. Otherwise one failure would lock every device out.
+    if (addresses) {
+      this.selfIps = findSelfTailscaleIps(status);
+      this.selfDnsName = findSelfDnsName(status);
+      for (const ip of this.selfIps) addresses.set(ip, this.hostDevice.id);
+      this.#addresses = addresses;
+    }
     this.#fetchedAt = performance.now();
   }
 
@@ -105,9 +119,20 @@ export class Network {
   }
 
   deviceForIp(ip: string): FleetDevice | null {
-    const address = normalizeIp(ip);
-    if (address === "::1" || address.startsWith("127.")) return this.hostDevice;
-    return this.#devices.find((device) => device.tailscaleIp === address) ?? null;
+    if (isLoopbackIp(ip)) return this.hostDevice;
+    const id = this.#addresses.get(normalizeIp(ip));
+    return this.#devices.find((device) => device.id === id) ?? null;
+  }
+
+  /** Whether the address is one of the four devices. */
+  async admits(ip: string): Promise<boolean> {
+    const known = () => isLoopbackIp(ip) || this.#addresses.has(normalizeIp(ip));
+    if (known()) return true;
+    await this.refresh(); // It may have joined just now.
+    if (known()) return true;
+    if (ip !== this.#lastRefused) console.error(`Refused ${ip}, which is not one of the four devices`);
+    this.#lastRefused = ip;
+    return false;
   }
 
   async ping(id: string): Promise<number | null> {

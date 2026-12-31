@@ -6,6 +6,8 @@ export interface RunResult {
   stderr: string;
 }
 
+const running = new Set<ChildProcess>();
+
 /**
  * Runs a program without a shell. Resolves for any exit code. Past the time
  * limit it fails at once, and whatever the program has started ends with it.
@@ -28,8 +30,10 @@ export function run(
       // A process that got away must not keep the pipes open.
       for (const stream of child.stdio) stream?.destroy();
     };
+    running.add(child);
     const timer = setTimeout(() => stop(`${command} timed out`), timeoutMs);
     child.on("error", (error) => {
+      running.delete(child);
       clearTimeout(timer);
       reject(error);
     });
@@ -42,6 +46,7 @@ export function run(
     child.stdout.on("data", collect(out));
     child.stderr.on("data", collect(err));
     child.on("close", (code) => {
+      running.delete(child);
       clearTimeout(timer);
       resolve({
         code,
@@ -67,6 +72,18 @@ function endGroup(child: ChildProcess): void {
   } catch {
     child.kill("SIGKILL"); // The group is already gone.
   }
+}
+
+/** Lets programs that are still running finish, such as a change that was just asked for, and then ends them. */
+export async function endPrograms(graceMs: number): Promise<void> {
+  await until(() => running.size === 0, graceMs);
+  for (const child of running) endGroup(child);
+}
+
+/** Waits for something, but not longer than this. */
+export async function until(done: () => boolean, limitMs: number): Promise<void> {
+  const end = performance.now() + limitMs;
+  while (!done() && performance.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 /** Working directory of each process that this user may inspect. */

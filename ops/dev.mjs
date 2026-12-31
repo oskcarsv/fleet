@@ -56,6 +56,12 @@ process.on("SIGINT", () => {
   process.exitCode = 130;
 });
 
+// The terminal window was closed.
+process.on("SIGHUP", () => {
+  stopAll("SIGTERM");
+  process.exitCode = 129;
+});
+
 process.on("SIGTERM", () => {
   stopAll("SIGTERM");
   process.exitCode = 143;
