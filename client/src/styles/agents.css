@@ -38,6 +38,23 @@
   width: 44px;
   margin-right: -6px;
 }
+.work-row > button.labelled {
+  color: var(--ink);
+  width: 72px;
+  margin-right: 0;
+  background: var(--well);
+  font-size: 13px;
+}
+@media (min-width: 960px) {
+  .apps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 34px;
+  }
+  .apps .compact-row:nth-child(2) {
+    border-top: 0;
+  }
+}
 .compact-row.work-row > pre {
   flex: 1 0 100%;
 }

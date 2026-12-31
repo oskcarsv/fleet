@@ -86,6 +86,14 @@ Replace tags with your own Tailscale device tags or explicit user/device grants,
 - Never store VNC passwords in Fleet source files, plists, or environment variables.
 - Fleet asks for the user name and password on every connection and keeps neither. If your browser offers to save the password, decline: Fleet asks it not to fill passwords in, but cannot prevent it from saving them.
 
+### 11. Apps, Agents and T3 Code Threads
+- `POST /api/apps`, `/api/agents/stop` and `/api/t3/message` pass the same guard as every request, need `"confirm": true` after a dialog, and share a limit of 20 actions a minute per client.
+- **Apps:** only the bundle identifiers in `server/services/installed-apps.ts`, only as `open` or `quit`, and only the copy that Fleet found in the app folders. Programs start with argument lists, never through a shell.
+- **Processes:** a request names an entry of Fleet's own agent list, never a bare PID. Before the signal, the server reads the process again and compares PID, start time and a fingerprint of the full command. Fleet and its parent processes are refused. SIGKILL is accepted only for a process that kept running after a SIGTERM. If the processes cannot be read, nothing is stopped.
+- **T3 Code:** quitting it or stopping its server needs `"stopThreads": true` as well, because running threads can end with it.
+- **Messages** go to T3 Code's own `t3` command through standard input, so they never appear in the process list. T3 Code gives that command a short-lived session; Fleet neither sees nor stores a T3 Code credential.
+- The log names the action, the app, process or thread, and the client. It never holds message text or command lines.
+
 ---
 
 ## Known Limits
@@ -99,6 +107,8 @@ These are accepted on purpose. Each needs access that already gives as much, or 
 - **Learned network addresses** come from the local network and could be forged there. The worst result is a wake packet for the wrong machine; hardware addresses you added are never dropped.
 - **Upload space:** one upload is limited to 10 GB, but there is no limit for all uploads together.
 - **Watch mode and private clipboard items** protect against mistakes, not against a hostile device on the tailnet, which could open a shell anyway.
+- **Stopping a process:** macOS cannot check and signal a process in one step. A PID reused within the milliseconds in between would get the signal.
+- **Messages to T3 Code** make an agent act with the rights that its thread has. A device that can reach Fleet could do as much in the shell.
 - **PDF previews** rely on the browser's own viewer, because it does not work in a sandbox.
 
 ---

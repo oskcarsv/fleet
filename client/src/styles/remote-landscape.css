@@ -33,7 +33,7 @@ main.session:has(.remote.side) {
   width: auto;
   margin: 0;
 }
-.side .tools span {
+.side .tools > span {
   padding: 5px 0 2px;
   text-align: center;
   font-size: 10px;

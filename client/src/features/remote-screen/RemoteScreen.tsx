@@ -9,6 +9,9 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { focusCanvas, useRemoteSession } from "../../hooks/useRemoteSession";
 import { useUnloadGuard } from "../../hooks/useUnloadGuard";
 import { macNames, type MacId } from "../../lib/devices";
+import { layoutsFor, type Layout } from "../../lib/layouts";
+import { middle, type Spot } from "../../lib/remote-pointer";
+import { ClickBar } from "./ClickBar";
 import { ConnectPanel } from "./ConnectPanel";
 import { Dock } from "./Dock";
 import { MacClipboard } from "./MacClipboard";
@@ -20,19 +23,24 @@ import { ZoomBar } from "./ZoomBar";
 const pointers = ["Direct Touch", "Trackpad"];
 const isField = (target: EventTarget) => target instanceof Element && !!target.closest(".find,dialog");
 const isControl = (target: EventTarget) =>
-  target instanceof Element && !!target.closest(".dock,.zoom,.tools,.float,.fit");
+  target instanceof Element && !!target.closest(".dock,.zoom,.tools,.float,.fit,.clicks");
 
 interface Props {
   device: MacId;
   /** The host's clipboard is mirrored to the shared one. */
   syncing: boolean;
+  layout: Layout;
+  setLayout: (layout: Layout) => void;
 }
 
-export default function RemoteScreen({ device, syncing }: Props) {
+export function RemoteScreen({ device, syncing, layout, setLayout }: Props) {
   const host = useRef<HTMLDivElement>(null),
+    /** Where the pointer of the Mac is, as far as touches moved it. */
+    spot = useRef<Spot>(middle()),
     keyboard = useRef<HTMLInputElement>(null);
   const touch = useMediaQuery("(any-pointer: coarse)"),
-    landscape = useMediaQuery("(orientation: landscape) and (any-pointer: coarse)");
+    landscape = useMediaQuery("(orientation: landscape) and (any-pointer: coarse)"),
+    small = useMediaQuery("(max-width: 749px), (max-height: 540px)");
   // Touch devices start by watching, so that a stray tap does nothing.
   const [view, setView] = useState(touch),
     [full, setFull] = useState(false),
@@ -45,8 +53,12 @@ export default function RemoteScreen({ device, syncing }: Props) {
     );
   const session = useRemoteSession({ device, host, touch, view });
   const { client, connected, disconnect } = session;
-  const { stage, scale, zoom, nudge } = useDisplay(host, connected, pointer === "Direct Touch" && !view);
-  const side = connected && landscape;
+  /** Next to a terminal, a small screen has room for the picture and one row of keys. */
+  const compact = connected && touch && small && layout === "terminal";
+  const direct = compact || (layout !== "trackpad" && pointer === "Direct Touch");
+  const pad = connected && touch && !view && !direct;
+  const { stage, scale, zoom, nudge } = useDisplay(host, connected, direct && !view, spot);
+  const side = connected && landscape && layout === "screen";
   /** A computer's own keyboard goes to the Mac. */
   const typing = connected && !view && !touch;
   const { captured, start: capture, stop: release } = useKeyboardCapture(typing);
@@ -85,12 +97,16 @@ export default function RemoteScreen({ device, syncing }: Props) {
     if (touch) keyboard.current?.focus({ preventScroll: true });
     else if (client.current) focusCanvas(client.current);
   }
+  function exitFull() {
+    release();
+    setFull(false);
+    setControls(true);
+  }
   function hover(e: PointerEvent) {
     const active = document.activeElement;
     const busy = active?.matches("input,textarea,select") || document.querySelector("dialog[open],.menu");
     if (typing && !expanded && e.pointerType === "mouse" && !busy && !host.current?.contains(active)) focus();
   }
-  const layout = side ? " side" : full ? " full" : "";
   return (
     <div
       // Tapping a control must not close the on-screen keyboard.
@@ -102,7 +118,9 @@ export default function RemoteScreen({ device, syncing }: Props) {
       }}
       className={
         "remote" +
-        layout +
+        (side ? " side" : full ? " full" : connected && landscape ? " wide" : "") +
+        (compact ? " compact" : "") +
+        (connected && layout === "trackpad" ? " below" : "") +
         (controls ? " showing" : "") +
         (connected && !view ? " controlling" : "") +
         (captured ? " captured" : "")
@@ -120,6 +138,12 @@ export default function RemoteScreen({ device, syncing }: Props) {
       )}
       {connected && (
         <Toolbar
+          layouts={layoutsFor(touch)}
+          layout={layout}
+          setLayout={(next) => {
+            if (next === "terminal") exitFull(); // Full screen would cover it.
+            setLayout(next);
+          }}
           watching={view}
           side={side}
           toggleControl={() => {
@@ -149,10 +173,11 @@ export default function RemoteScreen({ device, syncing }: Props) {
             Fit
           </button>
         )}
+        {connected && touch && !view && <ClickBar host={host} spot={spot} />}
       </div>
       {connected && (
         <ZoomBar scale={scale} zoom={zoom}>
-          {touch && !view && (
+          {touch && !view && layout !== "trackpad" && (
             <Segment
               label="Pointer"
               items={pointers}
@@ -165,7 +190,10 @@ export default function RemoteScreen({ device, syncing }: Props) {
           )}
         </ZoomBar>
       )}
-      {connected && touch && !view && pointer === "Trackpad" && <Trackpad host={host} />}
+      {pad && <Trackpad host={host} spot={spot} />}
+      {connected && view && layout === "trackpad" && (
+        <div className="pad panel">Take control to use the trackpad and the keyboard</div>
+      )}
       {connected && !view && (
         <Dock
           target={client.current!}
@@ -194,15 +222,7 @@ export default function RemoteScreen({ device, syncing }: Props) {
             </button>
           )}
           <button onClick={() => setControls(!controls)}>Controls</button>
-          <button
-            onClick={() => {
-              release();
-              setFull(false);
-              setControls(true);
-            }}
-          >
-            {captured ? "Release keyboard" : "Exit"}
-          </button>
+          <button onClick={exitFull}>{captured ? "Release keyboard" : "Exit"}</button>
         </div>
       )}
       {clipboard && (

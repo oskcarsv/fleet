@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { CodingAgentSession } from "../shared/types.ts";
+import type { CodingAgentSession, ServerEvent, SystemTelemetry, T3Thread } from "../shared/types.ts";
 import { findBrowser, openPage, type Page } from "./support/browser.ts";
 import { serveFakeFleet } from "./support/fake-fleet.ts";
 
@@ -18,6 +18,8 @@ const META = 4;
 describe("in a browser", { skip: !browser && "No headless Chromium found" }, () => {
   let out: string, page: Page, close: () => Promise<void>;
   let fleet: Awaited<ReturnType<typeof serveFakeFleet>>;
+  /** What the server answers to a message, when a test holds it back. */
+  let delivery: Promise<unknown> | undefined;
   const cursor = () => page.run<string>(`getComputedStyle(document.querySelector(".screen canvas")).cursor`);
   /** Moves over the middle of the picture. */
   async function hover() {
@@ -103,10 +105,35 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
       { ...agent, id: "3", name: "T3 Code app", provider: "t3", bundleId: "missing" },
       { ...agent, id: "4", name: "Claude Code", provider: "claude" },
     ];
-    fleet = await serveFakeFleet(out, [{ type: "agents", agents }], {
+    const threads: T3Thread[] = [
+      {
+        ...{ id: "thread:1", title: "Fix the build", project: "demo", status: "running", provider: "claude" },
+        ...{ lastActiveAt: new Date().toISOString(), url: null },
+      },
+    ];
+    const telemetry: SystemTelemetry = {
+      ...{ deviceId: "mac-mini", collectedAt: new Date().toISOString(), cpuPercent: 12.5 },
+      ...{ memoryUsedBytes: 8, memoryTotalBytes: 16, diskUsedBytes: 1, diskTotalBytes: 4 },
+      ...{ uptimeSeconds: 7200, batteryPercent: null, batteryCharging: null, topProcesses: [] },
+    };
+    const events: ServerEvent[] = [
+      { type: "agents", agents },
+      { type: "t3", t3: { url: null, threads } },
+      { type: "telemetry", telemetry },
+      { type: "telemetry-error", deviceId: "macbook-air", code: "ssh_unreachable", message: "No" },
+    ];
+    fleet = await serveFakeFleet(out, events, {
       appIcon: async (id) => {
         if (id !== "installed") throw new Error("Not installed");
         return readFile(join(client, "public/fleet-192.png"));
+      },
+      answers: {
+        "/api/apps": () => [
+          { bundleId: "installed", name: "T3 Code (Beta)", provider: "t3", running: true },
+          { bundleId: "missing", name: "Cursor", provider: "cursor", running: false },
+        ],
+        "/api/agents/stop": (body) => ({ ok: true, running: !JSON.parse(body).force }),
+        "/api/t3/message": () => delivery,
       },
     });
     ({ page, close } = await openPage(browser!));
@@ -342,13 +369,220 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
 
   test("shows the app's icon, else the logo, else a plain sign", async () => {
     await page.click("Agents");
-    const icons = `[...document.querySelectorAll(".work-row .provider")].map((e) => {
+    const icons = `[...document.querySelector(".apps ~ section").parentElement.querySelectorAll(".apps ~ section .provider")].map((e) => {
       const image = e.querySelector("img");
       if (image) return image.naturalWidth > 0 ? "app" : "loading";
       return e.querySelector("svg[fill=none]") ? "sign" : "logo";
     })`;
     await page.until(`document.querySelector(".work-row") && !${icons}.includes("loading")`);
     assert.deepEqual(await page.run(icons), ["app", "logo", "sign", "logo"]);
+    await page.click("Terminal");
+  });
+
+  const posted = (path: string) =>
+    fleet.requests.filter((r) => r.startsWith(path + " ")).map((r) => JSON.parse(r.slice(path.length + 1)));
+  const disabled = (name: string) =>
+    page.run<boolean>(
+      `[...document.querySelectorAll("dialog button")].find((b) => b.textContent === "${name}").disabled`,
+    );
+
+  test("opens and quits apps only after a confirmation, T3 Code after two", async () => {
+    await page.click("Agents");
+    await page.click("Open Cursor");
+    await page.click("Cancel");
+    assert.equal(posted("/api/apps").length, 0);
+    await page.click("Open Cursor");
+    await page.click("Open app");
+    await requested("/api/apps {");
+    assert.deepEqual(posted("/api/apps"), [{ bundleId: "missing", action: "open", confirm: true }]);
+    await page.until(`!document.querySelector("dialog, .work-row button:disabled")`);
+    await page.click("Quit T3 Code (Beta)");
+    await page.until(`document.querySelector("dialog input[type=checkbox]")`);
+    assert.equal(await disabled("Quit app"), true);
+    await page.run(`document.querySelector("dialog input[type=checkbox]").click()`);
+    await page.click("Quit app");
+    await page.until(`!document.querySelector("dialog")`);
+    const quit = { bundleId: "installed", action: "quit", confirm: true, stopThreads: true };
+    assert.deepEqual(posted("/api/apps").at(-1), quit);
+  });
+
+  test("stops a process, and offers force only when it goes on", async () => {
+    await page.click("Stop Claude Code");
+    await page.until(`document.querySelector("dialog")`);
+    assert.equal(await page.run(`document.querySelector("dialog").textContent.includes("Force")`), false);
+    await page.click("Stop process");
+    await page.until(`document.querySelector("dialog")?.ariaLabel === "Force kill Claude Code?"`);
+    assert.deepEqual(posted("/api/agents/stop"), [{ id: "4", force: false, confirm: true }]);
+    await page.click("Force kill");
+    await page.until(`!document.querySelector("dialog")`);
+    assert.deepEqual(posted("/api/agents/stop").at(-1), { id: "4", force: true, confirm: true });
+    await page.click("Stop T3 Code server");
+    await page.until(`document.querySelector("dialog input[type=checkbox]")`);
+    assert.equal(await disabled("Stop process"), true);
+    await page.click("Cancel");
+  });
+
+  test("writes to a thread", async () => {
+    await page.click("Message to Fix the build");
+    await page.until(`document.activeElement.matches("dialog textarea")`);
+    assert.equal(await disabled("Send message"), true);
+    await page.send("Input.insertText", { text: "Run the tests" });
+    await page.click("Send message");
+    await page.until(`!document.querySelector("dialog")`);
+    const sent = { threadId: "thread:1", text: "Run the tests", confirm: true };
+    assert.deepEqual(posted("/api/t3/message"), [sent]);
+  });
+
+  test("a message that is still on its way does not close the next dialog", async () => {
+    let deliver = () => {};
+    delivery = new Promise((resolve) => (deliver = () => resolve({ ok: true })));
+    await page.click("Message to Fix the build");
+    await page.until(`document.activeElement.matches("dialog textarea")`);
+    await page.send("Input.insertText", { text: "First" });
+    await page.click("Send message");
+    await page.click("Cancel");
+    await page.click("Message to Fix the build");
+    await page.until(`document.activeElement.matches("dialog textarea")`);
+    await page.send("Input.insertText", { text: "Draft" });
+    deliver();
+    await page.until(`document.body.textContent.includes("Message sent")`);
+    assert.equal(await page.run(`document.querySelector("dialog textarea")?.value`), "Draft");
+    await page.click("Cancel");
+    delivery = undefined;
+  });
+
+  test("compares all machines, whatever the selected device is", async () => {
+    await page.click("Fleet");
+    await page.click("Activity");
+    const names = `[...document.querySelectorAll(".activity article")].map((a) => a.ariaLabel)`;
+    await page.until(`${names}.length === 4`);
+    const text = await page.run<string>(`document.querySelector(".activity").textContent`);
+    for (const part of ["12.5%", "2h 0m", "Enable Remote Login", "No telemetry. iOS"])
+      assert.ok(text.includes(part), part);
+    const before = await page.run(`localStorage.fleetDevice`);
+    await page.click("Machine");
+    await page.click("iPhone 17 Pro");
+    await page.until(`${names}.join() === "iPhone 17 Pro"`);
+    assert.equal(await page.run(`localStorage.fleetDevice`), before);
+    await requested("/api/devices/iphone/ping");
+    await page.click("Devices");
+  });
+
+  test("shows a terminal next to the screen, remembers it, and keeps the connection", async () => {
+    await page.click("Screen");
+    await signIn("Connect");
+    const connections = () => fleet.requests.filter((r) => r.startsWith("/ws/vnc")).length;
+    const before = connections();
+    await page.click("Layout: Screen only");
+    assert.equal(await page.run(`document.querySelector(".menu").textContent.includes("Trackpad")`), false);
+    await page.click("With terminal");
+    await page.until(`document.querySelector(".pane .picker") && document.querySelector(".tools")`);
+    assert.equal(connections(), before);
+    // No button may end up outside of the screen's half.
+    const outside = `(() => {
+      const half = document.querySelector(".remote").getBoundingClientRect();
+      return [...document.querySelectorAll(".tools > *, .keys > *, .extras")].filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.left < half.left - 1 || r.right > half.right + 1 || r.top < half.top - 1;
+      }).map((e) => e.ariaLabel || e.textContent);
+    })()`;
+    await page.click("More");
+    for (const width of [390, 760, 768, 960, 1024, 1140, 1280]) {
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        ...{ width, height: 844, deviceScaleFactor: 1, mobile: false },
+      });
+      assert.deepEqual(await page.run(outside), [], `${width} wide`);
+    }
+    await page.send("Emulation.clearDeviceMetricsOverride");
+    await page.click("Less");
+    await page.click("Hide terminal");
+    await page.until(`!document.querySelector(".pane")`);
+
+    await page.click("Fullscreen");
+    await page.click("Controls");
+    await page.click("Layout: Screen only");
+    await page.click("With terminal");
+    await page.until(`document.querySelector(".pane .picker") && !document.querySelector(".remote.full")`);
+    await page.click("Hide terminal");
+    await page.click("Layout: Screen only");
+    await page.click("With terminal");
+    await page.click("Disconnect"); // In control, the page would ask before it closes.
+    await page.send("Page.reload");
+    await page.until(`document.querySelector(".pane .picker") && document.querySelector(".connect")`);
+    await page.click("Hide terminal");
+    assert.equal(await page.run("localStorage.fleetLayout"), "screen");
+  });
+
+  test("clicks where the trackpad left the pointer, in every layout", async () => {
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      ...{ width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+    });
+    await page.send("Page.reload");
+    await signIn("Connect");
+    assert.equal(await page.run(`!!document.querySelector(".clicks")`), false);
+    await page.click("Take control");
+    await page.click("Layout: Screen only");
+    await page.click("Trackpad below");
+    await page.until(`document.querySelector(".below .pad") && document.querySelector(".clicks")`);
+    const buttons = async (count: number) => {
+      for (let i = 0; i < 40 && fleet.screen.buttons.length < count; i++)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      return fleet.screen.buttons.splice(0);
+    };
+    fleet.screen.buttons.length = 0;
+    await page.click("Click");
+    const [down, up] = await buttons(2);
+    const [x, y] = down!.slice(2).split(",").map(Number);
+    assert.ok(Math.abs(x! - 640) < 5 && Math.abs(y! - 400) < 5, down);
+    assert.equal(up, "0" + down!.slice(1));
+
+    const pad = await page.run<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector(".pad").getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    const touch = (type: string, points: object[]) =>
+      page.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+    await touch("touchStart", [pad]);
+    for (const step of [10, 20, 30]) await touch("touchMove", [{ x: pad.x - step, y: pad.y - step }]);
+    await touch("touchEnd", []);
+    await page.click("Right-click");
+    const right = await buttons(2);
+    assert.match(right[0]!, /^4@/);
+    const [rx, ry] = right[0]!.slice(2).split(",").map(Number);
+    assert.ok(rx! < x! - 50 && ry! < y! - 50, right[0]);
+    await page.click("Double-click");
+    const at = right[0]!.slice(1);
+    assert.deepEqual(await buttons(4), ["1" + at, "0" + at, "1" + at, "0" + at]);
+
+    // Moving the bar neither clicks nor folds it. A tap on its handle folds it.
+    const place = () =>
+      page.run<{ x: number; y: number }>(`(() => {
+        const r = document.querySelector(".clicks .handle").getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`);
+    const from = await place();
+    await touch("touchStart", [from]);
+    for (const step of [20, 40, 60]) await touch("touchMove", [{ x: from.x, y: from.y - step }]);
+    await touch("touchEnd", []);
+    const to = await place();
+    assert.ok(Math.abs(from.y - 60 - to.y) < 3, `${from.y} to ${to.y}`);
+    assert.equal(await page.run(`!!document.querySelector(".clicks [aria-expanded=true]")`), true);
+    await page.click("Watch only");
+    await page.click("Take control");
+    assert.ok(Math.abs((await place()).y - to.y) < 3, "keeps its place");
+    await page.click("Hide mouse buttons");
+    await page.until(`document.querySelectorAll(".clicks button").length === 1`);
+    await page.click("Show mouse buttons");
+    assert.deepEqual(fleet.screen.buttons, []);
+    await page.click("Watch only");
+    await page.until(`!document.querySelector(".clicks")`);
+    await page.click("Disconnect");
+    await page.run("localStorage.clear()");
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await page.send("Emulation.clearDeviceMetricsOverride");
+    await page.send("Page.reload");
+    await page.until(`document.querySelector("header .device-menu")?.ariaLabel?.includes("Online")`);
     await page.click("Terminal");
   });
 

@@ -14,6 +14,7 @@ import { sendError, sendJson, setSecurityHeaders } from "./http/respond.ts";
 import { sendStatic } from "./http/static.ts";
 import { config } from "./lib/config.ts";
 import { HttpError } from "./lib/errors.ts";
+import { agentRoutes } from "./routes/agents.ts";
 import { appIconRoutes } from "./routes/app-icons.ts";
 import { clipboardRoutes } from "./routes/clipboard.ts";
 import { deviceRoutes } from "./routes/devices.ts";
@@ -21,9 +22,11 @@ import { fileRoutes } from "./routes/files.ts";
 import { createRouter } from "./routes/router.ts";
 import { socketRoutes } from "./routes/sockets.ts";
 import { workRoutes } from "./routes/work.ts";
+import { AppControl } from "./services/app-control.ts";
 import { AppIcons } from "./services/app-icons.ts";
 import { EventHub } from "./services/event-hub.ts";
 import { macPasteboard, type Pasteboard } from "./services/pasteboard.ts";
+import { ProcessControl } from "./services/process-control.ts";
 import { Network } from "./tailscale/network.ts";
 
 const HEARTBEAT_MS = 25_000;
@@ -40,18 +43,27 @@ export interface FleetApp {
 
 export interface AppOptions {
   pasteboard?: Pasteboard;
+  apps?: AppControl;
+  processes?: ProcessControl;
   clientDir?: string;
   idleBodyMs?: number;
 }
 
 export function createApp(options: AppOptions = {}): FleetApp {
-  const { pasteboard = macPasteboard, clientDir = config.clientDir, idleBodyMs = IDLE_BODY_MS } = options;
+  const {
+    pasteboard = macPasteboard,
+    apps = new AppControl(),
+    clientDir = config.clientDir,
+    idleBodyMs = IDLE_BODY_MS,
+  } = options;
   const network = new Network();
   const live = new LiveData(network);
+  const processes = options.processes ?? new ProcessControl(live.agents.sample);
   const hub = new EventHub(network, live, pasteboard);
   const findRoute = createRouter(
     deviceRoutes(network, live),
-    workRoutes(network, live),
+    agentRoutes(live, hub, apps, processes),
+    workRoutes(network),
     appIconRoutes(new AppIcons()),
     fileRoutes(network),
     clipboardRoutes(network, hub.clipboard, pasteboard),

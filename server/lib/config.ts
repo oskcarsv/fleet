@@ -70,7 +70,7 @@ export const config = {
   /** Settings of this installation. Kept outside the repository. */
   localFile:
     process.env.FLEET_CONFIG || join(homedir(), "Library", "Application Support", "fleet", "config.json"),
-  /** T3 Code's own folder, which Fleet only reads. */
+  /** T3 Code's own folder. Fleet reads its database and runs its `t3` command. */
   t3Home: process.env.FLEET_T3_HOME || join(homedir(), ".t3"),
   /** Used when `tailscale serve` has no route to T3 Code. */
   t3Url: parseUrl(process.env.FLEET_T3_URL),

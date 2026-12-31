@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { HttpError } from "../server/lib/errors.ts";
 import { AppIcons } from "../server/services/app-icons.ts";
+import { InstalledApps } from "../server/services/installed-apps.ts";
 
 const ID = "com.google.antigravity";
 const PNG = join(import.meta.dirname, "../client/public/fleet-512.png");
@@ -34,7 +35,7 @@ describe("app icon lookup", () => {
   }
   const missing = (folder: string) =>
     assert.rejects(
-      new AppIcons([folder]).get(ID),
+      new AppIcons(new InstalledApps([folder])).get(ID),
       (error) => error instanceof HttpError && error.status === 404 && error.code === "icon_missing",
     );
 
@@ -42,7 +43,7 @@ describe("app icon lookup", () => {
     for (const named of ["icon.icns", "icon"]) {
       const { folder, resources } = await folderWith(ID, named);
       await cp(icns, join(resources, "icon.icns"));
-      const { png } = await new AppIcons([folder]).get(ID);
+      const { png } = await new AppIcons(new InstalledApps([folder])).get(ID);
       assert.equal(png.toString("latin1", 1, 4), "PNG");
       assert.equal(png.readUInt32BE(16), 128);
     }
@@ -51,7 +52,7 @@ describe("app icon lookup", () => {
   test("keeps it in memory, and converts it once for callers at the same time", async () => {
     const { folder, resources } = await folderWith(ID, "icon.icns");
     await cp(icns, join(resources, "icon.icns"));
-    const icons = new AppIcons([folder]);
+    const icons = new AppIcons(new InstalledApps([folder]));
     const [first, second] = await Promise.all([icons.get(ID), icons.get(ID)]);
     assert.equal(first, second);
     await rm(folder, { recursive: true });

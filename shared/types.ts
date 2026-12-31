@@ -90,6 +90,14 @@ export interface CodingAgentSession {
   conversation?: string;
 }
 
+/** An app that Fleet can open and quit on the host. */
+export interface HostApp {
+  bundleId: string;
+  name: string;
+  provider: AgentProvider;
+  running: boolean;
+}
+
 export type T3ThreadStatus = "running" | "waiting" | "failed" | "idle";
 
 export interface T3Thread {
@@ -201,7 +209,12 @@ export interface MacClipboard {
  * POST /api/mac-clipboard      (MacClipboardRequest) -> { ok: true }
  * GET  /api/traffic                                 -> TrafficState
  * GET  /api/agents                                  -> CodingAgentSession[]
+ * POST /api/agents/stop        (AgentStopRequest)   -> ActionResponse
+ * GET  /api/apps                                    -> HostApp[]
+ *      (installed on the host, from a fixed list)
+ * POST /api/apps               (AppRequest)         -> ActionResponse
  * GET  /api/t3                                      -> T3State
+ * POST /api/t3/message         (T3MessageRequest)   -> { ok: true }
  * GET  /api/app-icon/:bundleId                      -> image/png
  *      (only apps that Fleet knows, installed on the host)
  * GET  /api/services                                -> LocalService[]
@@ -244,6 +257,41 @@ export interface PowerRequest {
 export interface TmuxKillRequest {
   deviceId: DeviceId;
   session: string;
+  /** Must be literally true, set only after the user confirms in a dialog. */
+  confirm: true;
+}
+
+export type AppAction = "open" | "quit";
+
+export interface AppRequest {
+  bundleId: string;
+  action: AppAction;
+  /** Must be literally true, set only after the user confirms in a dialog. */
+  confirm: true;
+  /** Also needed to quit T3 Code. Set only after a warning of its own. */
+  stopThreads?: boolean;
+}
+
+export interface AgentStopRequest {
+  /** CodingAgentSession.id, which holds the PID and the start time. */
+  id: string;
+  /** Ends the process at once. Allowed only after it was asked to stop and did not. */
+  force: boolean;
+  /** Must be literally true, set only after the user confirms in a dialog. */
+  confirm: true;
+  /** Also needed for the processes of T3 Code. Set only after a warning of its own. */
+  stopThreads?: boolean;
+}
+
+export interface ActionResponse {
+  ok: true;
+  /** Whether the app or process runs now, a few seconds later at most. */
+  running: boolean;
+}
+
+export interface T3MessageRequest {
+  threadId: string;
+  text: string;
   /** Must be literally true, set only after the user confirms in a dialog. */
   confirm: true;
 }

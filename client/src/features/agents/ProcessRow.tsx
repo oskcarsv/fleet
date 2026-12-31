@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Code } from "lucide-react";
+import { CircleStop, Code } from "lucide-react";
 import type { AgentHealth, CodingAgentSession, DeviceId, T3Thread } from "../../../../shared/types";
 import { describeProcess } from "../../lib/agents";
 import { duration } from "../../lib/format";
@@ -17,11 +17,13 @@ interface Props {
   host: DeviceId;
   /** The T3 Code thread that runs in it, when that is certain. */
   thread?: T3Thread;
+  /** Asks before it does anything. */
+  stop: () => void;
 }
 
 export const processElement = (id: string) => "process-" + id;
 
-export function ProcessRow({ agent, host, thread }: Props) {
+export function ProcessRow({ agent, host, thread, stop }: Props) {
   const [shown, setShown] = useState(false);
   return (
     <div className="compact-row work-row" id={processElement(agent.id)} tabIndex={-1}>
@@ -59,6 +61,9 @@ export function ProcessRow({ agent, host, thread }: Props) {
         onClick={() => setShown(!shown)}
       >
         <Code />
+      </button>
+      <button aria-label={"Stop " + agent.name} title="Stop" onClick={stop}>
+        <CircleStop />
       </button>
       {shown && <pre>{agent.command}</pre>}
     </div>

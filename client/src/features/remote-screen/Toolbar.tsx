@@ -1,6 +1,11 @@
-import { Clipboard, Eye, Keyboard, Maximize, MousePointerClick, X } from "lucide-react";
+import { Clipboard, Eye, Keyboard, Maximize, MousePointerClick, PanelsTopLeft, X } from "lucide-react";
+import { Menu } from "../../components/Menu";
+import type { Layout } from "../../lib/layouts";
 
 interface Props {
+  layouts: Partial<Record<Layout, string>>;
+  layout: Layout;
+  setLayout: (layout: Layout) => void;
   watching: boolean;
   /** Beside the picture: the icons get a label. */
   side: boolean;
@@ -15,6 +20,9 @@ interface Props {
 }
 
 export function Toolbar({
+  layouts,
+  layout,
+  setLayout,
   watching,
   side,
   toggleControl,
@@ -36,12 +44,23 @@ export function Toolbar({
       {toggleCapture && (
         <button
           title="Full screen, with shortcuts such as ⌘W and ⌘T going to the Mac. Hold Esc to leave."
+          aria-label={captured ? "Release keyboard" : "Capture keyboard"}
           onClick={toggleCapture}
         >
           <Keyboard />
-          {captured ? "Release keyboard" : "Capture keyboard"}
+          <span className="label">{captured ? "Release keyboard" : "Capture keyboard"}</span>
         </button>
       )}
+      <Menu
+        className="layout-menu"
+        label={"Layout: " + layouts[layout]}
+        items={layouts}
+        value={layout}
+        choose={(l) => setLayout(l as Layout)}
+      >
+        <PanelsTopLeft />
+        {side && "Layout"}
+      </Menu>
       <button aria-label="Clipboard" onClick={openClipboard}>
         <Clipboard />
         {side && "Clipboard"}

@@ -16,7 +16,7 @@ import { useViewport } from "./hooks/useViewport";
 import { deviceNames, isMac, macNames, pickDevice, type MacId } from "./lib/devices";
 
 // These bring noVNC and xterm.js, so they load on first use.
-const RemoteScreen = lazy(() => import("./features/remote-screen/RemoteScreen"));
+const Workspace = lazy(() => import("./features/workspace/Workspace"));
 const Terminal = lazy(() => import("./features/terminal/Terminal"));
 
 export function App() {
@@ -67,7 +67,7 @@ export function App() {
               </Files>
             )}
             {page === "Screen" && mac && (
-              <RemoteScreen key={mac} device={mac} syncing={!!fleet.clipboard?.macSyncEnabled} />
+              <Workspace key={mac} device={mac} dark={dark} syncing={!!fleet.clipboard?.macSyncEnabled} />
             )}
             {page === "Terminal" && mac && (
               <Terminal

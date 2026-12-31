@@ -10,9 +10,11 @@ import { after, before, describe, test } from "node:test";
 import { WebSocket } from "ws";
 import type { FleetApp } from "../server/app.ts";
 import type {
+  CodingAgentSession,
   FileEntry,
   FileListing,
   FleetDevice,
+  HostApp,
   ServerEvent,
   T3State,
   TrafficState,
@@ -39,8 +41,20 @@ process.env.FLEET_CONFIG = join(base, "settings", "config.json");
 process.env.TMUX_TMPDIR = base;
 delete process.env.TMUX;
 const { createApp } = await import("../server/app.ts");
+const { AppControl } = await import("../server/services/app-control.ts");
+const { ProcessControl } = await import("../server/services/process-control.ts");
+const { processId } = await import("../server/collectors/agents/processes.ts");
 
 const pasteboard = { text: "copied before sync", secret: false, change: 0, markedConcealed: false };
+/** Programs that opening or quitting an app would have run. */
+const appCalls: string[][] = [];
+/** The only process that the server may stop here. It does not exist. */
+const agent = {
+  ...{ pid: 4_000_001, ppid: 1, state: "S", cpuPercent: 0, rssKb: 1, elapsed: 100, cpuSeconds: 0 },
+  command: "claude",
+};
+const agentId = processId(agent, 1000);
+const signals: string[] = [];
 let app: FleetApp;
 let server: Server;
 let origin: string;
@@ -50,6 +64,25 @@ before(async () => {
   app = createApp({
     clientDir,
     idleBodyMs: 300,
+    apps: new AppControl(
+      {
+        installed: { path: async (id) => (id === "com.openai.codex" ? null : `/Applications/${id}.app`) },
+        processes: async () => ({ at: 0, rows: [] }),
+        run: async (...call) => {
+          appCalls.push(call.flat() as string[]);
+          return { code: 0, stdout: "1", stderr: "" };
+        },
+      },
+      0,
+    ),
+    processes: new ProcessControl(
+      async () => [{ id: agentId, pid: agent.pid, provider: "claude" } as CodingAgentSession],
+      {
+        processes: async () => ({ at: 1000, rows: [agent] }),
+        kill: (pid, signal) => void signals.push(`${signal} ${pid}`),
+      },
+      0,
+    ),
     pasteboard: {
       read: async () => pasteboard.text,
       write: async (text, concealed = false) =>
@@ -142,6 +175,61 @@ describe("app icons", () => {
     assert.equal((await raw(path, { Host: "evil.example" })).status, 403);
     assert.equal((await raw(path, { "Sec-Fetch-Site": "cross-site" })).status, 403);
     assert.equal((await raw(path, { "X-Forwarded-For": "203.0.113.9" })).status, 403);
+  });
+});
+
+describe("control of apps, agents and threads", () => {
+  const ROUTES = ["/api/apps", "/api/agents/stop", "/api/t3/message"];
+  const post = async (path: string, body: unknown, headers: Record<string, string> = { Origin: origin }) => {
+    const response = await fetch(origin + path, { method: "POST", body: JSON.stringify(body), headers });
+    return [response.status, ((await response.json()) as { code?: string }).code];
+  };
+
+  test("lists apps and opens one after a confirmation", async () => {
+    const apps = (await (await fetch(origin + "/api/apps")).json()) as HostApp[];
+    assert.ok(apps.some((a) => a.bundleId === "com.apple.Terminal" && !a.running));
+    assert.ok(!apps.some((a) => a.bundleId === "com.openai.codex"));
+    const open = { bundleId: "com.apple.Terminal", action: "open" };
+    assert.deepEqual(await post("/api/apps", open), [400, "confirmation_required"]);
+    assert.deepEqual(appCalls, []);
+    assert.deepEqual(await post("/api/apps", { ...open, confirm: true }), [200, undefined]);
+    assert.deepEqual(appCalls, [["/usr/bin/open", "/Applications/com.apple.Terminal.app"]]);
+    const missing = { bundleId: "com.openai.codex", action: "open", confirm: true };
+    assert.deepEqual(await post("/api/apps", missing), [404, "app_missing"]);
+  });
+
+  test("stops a listed process, and forces it only afterwards", async () => {
+    const stop = (force: boolean) => post("/api/agents/stop", { id: agentId, force, confirm: true });
+    assert.deepEqual(await stop(true), [409, "stop_first"]);
+    assert.deepEqual(await stop(false), [200, undefined]);
+    assert.deepEqual(await stop(true), [200, undefined]);
+    assert.deepEqual(signals, [`SIGTERM ${agent.pid}`, `SIGKILL ${agent.pid}`]);
+  });
+
+  test("refuses other pages, other methods and unknown targets", async () => {
+    for (const path of ROUTES) {
+      assert.deepEqual(await post(path, { confirm: true }, {}), [403, "origin_forbidden"]);
+      assert.deepEqual(await post(path, { confirm: true }, { Origin: "https://evil.example" }), [
+        403,
+        "origin_forbidden",
+      ]);
+      assert.deepEqual(await post(path, {}), [400, "confirmation_required"]);
+    }
+    assert.equal((await fetch(origin + "/api/agents/stop")).status, 404);
+    assert.equal((await fetch(origin + "/api/t3/message")).status, 404);
+    const id = processId({ ...agent, pid: process.pid }, 1000);
+    const stop = { id, force: false, confirm: true };
+    assert.deepEqual(await post("/api/agents/stop", stop), [404, "process_missing"]);
+    const message = { threadId: "thread:unknown", text: "Hello", confirm: true };
+    assert.deepEqual(await post("/api/t3/message", message), [404, "thread_missing"]);
+  });
+
+  test("allows a limited number of actions in a minute, for all of them together", async () => {
+    let status = 0;
+    for (let i = 0; i < 25 && status !== 429; i++) status = (await post(ROUTES[i % 3]!, {}))[0] as number;
+    assert.equal(status, 429);
+    for (const path of ROUTES) assert.deepEqual(await post(path, {}), [429, "rate_limited"]);
+    assert.equal((await fetch(origin + "/api/apps")).status, 200);
   });
 });
 

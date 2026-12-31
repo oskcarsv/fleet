@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { ProcessInfo, SystemTelemetry } from "../../../../shared/types";
+import { Meter, share } from "../../components/Meter";
 import { Modal } from "../../components/Modal";
-import { duration, size } from "../../lib/format";
+import { duration } from "../../lib/format";
 
 export function Metrics({ telemetry: t }: { telemetry: SystemTelemetry }) {
   const [processes, setProcesses] = useState(false);
@@ -27,26 +28,6 @@ export function Metrics({ telemetry: t }: { telemetry: SystemTelemetry }) {
         {processes && <Processes list={t.topProcesses} close={() => setProcesses(false)} />}
       </header>
     </>
-  );
-}
-
-const share = (used: number, total: number) => ({
-  value: size(used) + " / " + size(total),
-  percent: (100 * used) / total,
-});
-
-function Meter({ name, value, percent }: { name: string; value: string; percent: number }) {
-  return (
-    <div>
-      {name}
-      <code>{value}</code>
-      <progress
-        data-level={percent > 90 ? "high" : percent > 80 ? "warm" : undefined}
-        aria-label={name}
-        max="100"
-        value={percent || 0}
-      />
-    </div>
   );
 }
 

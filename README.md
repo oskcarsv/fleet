@@ -14,11 +14,11 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
 ## Features
 
 - **One device selector:** in the header of every section. The choice stays while you move around and after a reload.
-- **Fleet:** which devices are online, with CPU, memory, disk, battery and top processes of both Macs, Tailscale traffic per device, and lock, sleep, restart and wake.
-- **Screen:** see and control a Mac from a phone. A trackpad with the usual gestures, live typing, Mac shortcuts, pinch to zoom, and a clipboard that respects private items. From a computer, **Capture keyboard** also sends browser shortcuts such as ⌘W, see [below](#keyboard-shortcuts-on-the-remote-screen).
+- **Fleet:** which devices are online, with CPU, memory, disk, battery and top processes of both Macs, Tailscale traffic per device, and lock, sleep, restart and wake. **Activity** compares CPU, memory, disk, uptime, latency and network of all devices at once.
+- **Screen:** see and control a Mac from a phone, next to a large trackpad or a terminal if you like. A trackpad with the usual gestures, live typing, Mac shortcuts, pinch to zoom, and a clipboard that respects private items. From a computer, **Capture keyboard** also sends browser shortcuts such as ⌘W, see [below](#keyboard-shortcuts-on-the-remote-screen).
 - **Terminal:** a shell on either Mac, and `tmux` sessions that keep running after you close Fleet. With the keys that a touch keyboard lacks.
 - **Files:** browse, preview, upload and download on both Macs, plus a clipboard shared by all devices.
-- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, with the model of each thread, what each process is for, and which process runs which thread. Providers show their logo, and apps the icon of the one installed on the Mac.
+- **Agents:** coding agents and T3 Code threads that are active, idle or possibly stuck, with the model of each thread, what each process is for, and which process runs which thread. Providers show their logo, and apps the icon of the one installed on the Mac. You can open and quit the apps, stop an agent, and send a message to a thread.
 
 ## Architecture
 
@@ -31,7 +31,8 @@ Fleet finds the devices in `tailscale status --json`: a device matches when its 
                              ├─ http/        guard: client IP, Host, Origin
                              ├─ routes/      JSON API and WebSockets
                              ├─ collectors/  telemetry, agents, services, traffic ──► ps, lsof, tailscale
-                             └─ services/    files, clipboard, power, terminal, tmux, screen
+                             └─ services/    files, clipboard, power, terminal, tmux, screen,
+                             │                 apps, processes, T3 messages
                                    │
                                    ├──► this Mac: file system, pseudo-terminal, Screen Sharing
                                    └──► MacBook Air: SSH and Screen Sharing over Tailscale
@@ -72,6 +73,16 @@ Use the HTTPS address on the iPhone and iPad. Installing the PWA offline shell, 
 - **Restart:** macOS may ask once for permission to control System Events.
 - **Files:** macOS may block folders such as Documents until Node.js is allowed under Privacy & Security.
 
+## Layouts of the Remote Screen
+
+The layout button in the toolbar of **Screen** offers
+
+- **Screen only:** the picture with its controls;
+- **Trackpad below:** the picture above, a large trackpad and the keys below. On touch devices;
+- **With terminal:** side by side, or stacked on a narrow screen.
+
+The browser remembers the choice. While a touch device is in control, a small bar over the picture has **Click**, **Double-click** and **Right-click** for the place where the pointer is. Drag its handle to move the bar, tap the handle to fold it.
+
 ## Keyboard shortcuts on the Remote Screen
 
 While you are in control and the pointer is over the picture, keys go to the Mac. The browser keeps some of them for itself:
@@ -97,7 +108,7 @@ All optional, as environment variables. The LaunchAgent installer copies the one
 | `FLEET_AIR_SSH_USER` | current user | User name on the MacBook Air |
 | `FLEET_AIR_MAC` | from the local settings | An extra MAC address for Wake-on-LAN |
 | `FLEET_CONFIG` | `~/Library/Application Support/fleet/config.json` | Local settings file, see below |
-| `FLEET_T3_HOME` | `~/.t3` | T3 Code's folder, read only, for the thread list |
+| `FLEET_T3_HOME` | `~/.t3` | T3 Code's folder: its database, read only, for the thread list, and its `t3` command for messages |
 | `FLEET_T3_URL` | found through `tailscale serve` | Address of T3 Code when it is not served by this Mac |
 
 ### Local settings
@@ -125,7 +136,7 @@ Inside that boundary, Fleet
 - listens on loopback and the Tailscale address only, and refuses other client addresses;
 - checks `Host` and `Origin`, so that websites open on your devices cannot use it;
 - keeps file access inside one folder, also through symbolic links;
-- asks before power actions;
+- asks before power actions, and before it opens or quits an app, stops a process or sends a message. The server accepts only listed apps, and only agent processes that it finds itself;
 - keeps clipboard text in memory only, and leaves signing in to Screen Sharing to macOS;
 - asks for the Screen Sharing user name and password on every connection, also after an app switch on iOS has ended one. They stay in the memory of the page until macOS has answered, and are never stored, logged or used again. Fleet only signs in the way Apple does, which encrypts them for the Mac before they leave the browser, and gives up when the Mac does not answer. When the browser goes away, Fleet ends the signed-in connection to the Mac.
 

@@ -8,7 +8,7 @@ interface Props {
   dark: boolean;
   /** Opens a shell there at once instead of asking for a session. */
   folder?: string;
-  clearFolder: () => void;
+  clearFolder?: () => void;
 }
 
 export default function Terminal({ device, dark, folder, clearFolder }: Props) {
@@ -23,7 +23,7 @@ export default function Terminal({ device, dark, folder, clearFolder }: Props) {
       folder={folder}
       connection={connection}
       reconnect={() => start(connection.session)}
-      leave={() => (folder ? clearFolder() : setConnection(undefined))}
+      leave={() => (folder ? clearFolder?.() : setConnection(undefined))}
     />
   );
 }

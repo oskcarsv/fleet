@@ -16,6 +16,8 @@ describe("agents", () => {
     assert.equal(identifyAgent("claude --verbose")?.provider, "claude");
     assert.equal(identifyAgent("/opt/bin/codex app-server")?.provider, "codex");
     assert.equal(identifyAgent("/opt/bin/agy acp")?.provider, "antigravity");
+    assert.equal(identifyAgent("/opt/t3/bin/t3 serve")?.provider, "t3");
+    assert.equal(identifyAgent("/opt/t3/bin/t3 thread send --json x -"), null);
     assert.equal(identifyAgent("node /x/@anthropic-ai/claude-code/cli.js")?.provider, "claude");
     assert.equal(
       identifyAgent("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")?.provider,

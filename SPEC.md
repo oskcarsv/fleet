@@ -31,6 +31,8 @@
 - **Tailscale traffic:** a small map of the devices around the host, and for each online device the path (*Direct*, *Relay* or *Idle*), the current rate, a short graph and the totals. `GET /api/traffic` and the `traffic` event derive this from the byte counters in `tailscale status --json`, sampled every 3 seconds while someone is watching. The last 40 samples stay in memory. No IPs or host names are returned.
 - Quick power actions for Mac mini and MacBook Air: **Lock Screen**, **Sleep**, **Restart**, and **Wake-on-LAN** (with confirmation dialog before execution).
 
+- **Activity:** the second view of this section lists all devices at once, whatever the selector says, with its own filter by machine. Macs show CPU, memory, disk, uptime, latency and network. The iPhone and iPad say that they have no telemetry and show their connection only. The browser remembers which view was open.
+
 ### Device selector
 - One selector in the header of every section, with a line icon per kind of device and an online dot. The choice is kept in the browser (`localStorage`), and links that name a device change it. An unknown or removed device falls back to the host.
 - The selected device comes first in the overview. A section that it does not have says so and offers the devices that do. Agents and services exist for the host only.
@@ -45,6 +47,8 @@
 - **Keys:** `⌘`, `Esc`, `Tab`, `Space`, arrows, `⌫` and `Return`, live typing with the device's keyboard, and a searchable palette of macOS commands. All need control.
 - **Pointer:** the shape that the Mac sends, or this computer's own arrow when it sends none or an empty one. It is never hidden.
 - **Computer keyboard:** keys go to the Mac while the picture has the focus, which it gets on connecting, on a click and when the pointer moves over it, but never from a text field or dialog. *Capture keyboard* adds the shortcuts that browsers reserve, through full screen and the Keyboard Lock API, until Esc is held, full screen ends, the user only watches or the connection closes. Keys whose release gets lost are let go. Closing the tab while in control asks first.
+- **Layouts:** *Screen only*, *Trackpad below* (picture above, trackpad and keys below; touch devices) and *With terminal* (side by side, stacked below 750 px). Chosen in the toolbar and kept in `localStorage`. Changing the layout does not end the connection.
+- **Click buttons:** a floating bar with *Click*, *Double-click* and *Right-click* at the pointer's position, on touch devices in control. It can be dragged and folded, and the browser remembers both.
 - **Landscape:** the picture takes the full height, with the controls at the sides.
 - **Clipboard:** *Send to Mac* and *Get from Mac* for the Mac on screen, with private items left out by default.
 
@@ -66,6 +70,9 @@
 - A thread is linked to its process only when the conversation id that T3 Code stored is on the command line of exactly one process. Nothing is guessed from folders.
 - Shows agent/process name, working directory or project, CPU/memory, uptime, and an **Active / Idle / Possibly Stalled** indicator so you can check from iPhone if a coding agent is still making progress or got stuck.
 - **Open T3 Code** links to the address found in `tailscale serve status --json`. Active and recent T3 Code threads come from its local database, opened read-only; without it the list is empty.
+- **Apps:** *Open* and *Quit* for the apps on a fixed list (`GET` and `POST /api/apps`). Quitting asks the app, as its own menu does, so it can still save; Fleet never forces it.
+- **Stop:** `POST /api/agents/stop` sends SIGTERM to a process of this list, and SIGKILL only when it survived that and after a second confirmation. The server reads the process again and compares PID, start time and a fingerprint of the full command. It refuses Fleet and its parents, and asks for an extra confirmation for T3 Code.
+- **Message:** `POST /api/t3/message` hands the text to T3 Code's own command, `t3 thread send`. A thread that is working gets it as its next turn. Interrupting a turn is not offered: T3 Code has no command for it, only a private protocol that needs broad, long-lived access. Open the thread in T3 Code for that.
 - Agents and threads with a project folder inside the files root can open the Terminal there. The folder is checked by the path jail and used only as the working directory.
 
 ### Module 6: Services
@@ -82,12 +89,12 @@ fleet/
 │   ├── http/             # Request guard, body and response helpers, static files
 │   ├── routes/           # JSON API and WebSocket routes per area
 │   ├── collectors/       # Telemetry, agents, T3 Code, services, traffic, tmux
-│   ├── services/         # Files, clipboard, power, wake, terminal, tmux, screen, live events
+│   ├── services/         # Files, clipboard, power, wake, apps, processes, T3 messages, terminal, tmux, screen, live events
 │   ├── security/         # IP rules, path jail
 │   ├── tailscale/        # CLI, status and serve parsing, device state
-│   └── lib/              # Configuration, settings, processes, SSH, errors
+│   └── lib/              # Configuration, settings, processes, SSH, rate limit, errors
 ├── client/src/
-│   ├── features/         # overview, traffic, services, remote-screen, terminal, files, agents
+│   ├── features/         # overview, activity, traffic, workspace, services, remote-screen, terminal, files, agents
 │   ├── components/       # Shared interface parts
 │   ├── hooks/            # Data, connections, gestures, keyboard
 │   ├── lib/              # API client, formatting, key codes

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Cpu } from "lucide-react";
+import { Cpu, MessageSquare } from "lucide-react";
 import type { DeviceId, T3State, T3Thread } from "../../../../shared/types";
 import { isLive } from "../../lib/agents";
 import { relativeTime } from "../../lib/format";
+import { MessageDialog } from "./MessageDialog";
 import { ProviderIcon } from "./ProviderIcon";
 import { TerminalLink } from "./TerminalLink";
 
@@ -19,7 +20,9 @@ interface Props {
 
 export function Threads({ t3, host, links, showProcess }: Props) {
   const [all, setAll] = useState(false),
-    [now, setNow] = useState(Date.now);
+    [now, setNow] = useState(Date.now),
+    /** Kept here, because a row moves when its thread starts or ends a turn. */
+    [writing, setWriting] = useState<T3Thread>();
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
@@ -32,6 +35,7 @@ export function Threads({ t3, host, links, showProcess }: Props) {
       thread={thread}
       host={host}
       now={now}
+      write={() => setWriting(thread)}
       showProcess={links.has(thread.id) ? () => showProcess(links.get(thread.id)!) : undefined}
     />
   );
@@ -66,6 +70,7 @@ export function Threads({ t3, host, links, showProcess }: Props) {
           )}
         </section>
       )}
+      {writing && <MessageDialog thread={writing} close={() => setWriting(undefined)} />}
     </>
   );
 }
@@ -74,11 +79,13 @@ function ThreadRow({
   thread,
   host,
   now,
+  write,
   showProcess,
 }: {
   thread: T3Thread;
   host: DeviceId;
   now: number;
+  write: () => void;
   /** Absent when its process is not known for certain. */
   showProcess?: () => void;
 }) {
@@ -114,6 +121,9 @@ function ThreadRow({
         </button>
       )}
       {thread.folder && <TerminalLink host={host} folder={thread.folder} />}
+      <button aria-label={"Message to " + thread.title} title="Send a message" onClick={write}>
+        <MessageSquare />
+      </button>
     </div>
   );
 }

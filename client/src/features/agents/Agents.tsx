@@ -5,6 +5,7 @@ import { OnlyOn } from "../../components/OnlyOn";
 import type { Fleet } from "../../hooks/useFleet";
 import { linkProcesses } from "../../lib/agents";
 import { deviceNames } from "../../lib/devices";
+import { Apps } from "./Apps";
 import { processElement } from "./ProcessRow";
 import { Processes } from "./Processes";
 import { Threads } from "./Threads";
@@ -41,6 +42,7 @@ export function Agents({ agents, t3, devices, selected, choose }: Props) {
       {t3 && (t3.url || t3.threads.length > 0) && (
         <Threads t3={t3} host={host} links={links} showProcess={showProcess} />
       )}
+      <Apps />
       <Processes
         agents={agents}
         host={host}

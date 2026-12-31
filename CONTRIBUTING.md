@@ -32,16 +32,16 @@ npm run build
 | `shared/types.ts` | Every API and WebSocket payload. Change it first; both sides import it |
 | `server/routes/` | One file per area: reads the request, calls a collector or service, returns JSON |
 | `server/collectors/` | Read-only data: telemetry, agents, T3 Code, services, traffic, tmux |
-| `server/services/` | What acts or keeps a connection: files, clipboard, power, terminal, tmux, screen, live events |
+| `server/services/` | What acts or keeps a connection: files, clipboard, power, terminal, tmux, screen, apps, processes, T3 Code messages, live events |
 | `server/security/` | IP rules and the path jail |
 | `server/tailscale/` | The Tailscale command line and its output |
-| `server/http/`, `server/lib/` | Request guard and responses; configuration, processes, SSH, errors |
+| `server/http/`, `server/lib/` | Request guard and responses; configuration, processes, SSH, rate limit, errors |
 | `client/src/features/` | One folder per area of the app |
 | `client/src/components/` | Interface parts used by several features |
 | `client/src/hooks/`, `client/src/lib/` | State and connections; plain functions without React |
 | `client/src/styles/` | One style sheet per area. Colours come from `tokens.css` |
 
-Features do not import from each other, except that the overview page shows the traffic and services cards. Collectors and services never import from `routes/`.
+Features do not import from each other, except that the overview page shows the traffic, services and activity views, and `workspace` puts the remote screen next to the terminal. Collectors and services never import from `routes/`.
 
 ## Security
 

@@ -1,0 +1,185 @@
+.workspace {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 0;
+}
+.split > * {
+  flex: 1 1 0;
+}
+.pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+/* On the line of the terminal's own header. */
+.pane-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 0;
+}
+.pane .shell-header {
+  padding-right: 48px;
+}
+.pane .picker {
+  padding-top: 44px;
+}
+/* The bars have to fit into the screen's half, however wide the window is. */
+.split > .remote:not(.full) {
+  container-type: inline-size;
+  z-index: 1;
+}
+@media (max-width: 749px) {
+  .split {
+    flex-direction: column;
+  }
+  /* The commands stay inside the screen's half, above its keys. */
+  .split .dock {
+    position: static;
+  }
+  .split .extras {
+    inset: 0 0 112px;
+    max-height: none;
+  }
+  .split .compact .extras {
+    inset: 0 0 60px;
+  }
+}
+.session:has(.split) .content {
+  max-width: none;
+}
+@media (max-width: 1500px) {
+  .split .tools .label,
+  .split .remote:not(.compact) .keys svg {
+    display: none;
+  }
+  .split .remote:not(.compact) .keys button {
+    padding-inline: 0;
+    font-size: 12px;
+  }
+}
+
+/* The picture above, a large trackpad and the keys below it. */
+.below .pad {
+  height: clamp(120px, 30dvh, 340px);
+}
+#root:has(.remote.wide) nav,
+.session:has(.remote.wide) .content > header:first-child {
+  display: none;
+}
+main.session:has(.remote.wide) {
+  padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+    max(4px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+}
+.session:has(.remote.wide) .content {
+  max-width: none;
+}
+.remote.below.wide {
+  display: grid;
+  gap: 5px;
+  grid-template:
+    "tools view view" minmax(0, 1.2fr) "tools pad dock" minmax(0, 1fr) / 68px minmax(0, 1fr)
+    minmax(0, 1fr);
+}
+.below.wide .view {
+  grid-area: view;
+}
+.below.wide .tools {
+  grid-area: tools;
+}
+.below.wide .pad {
+  grid-area: pad;
+  height: auto;
+}
+.below.wide:not(.controlling) .pad {
+  grid-column: pad / dock;
+}
+.below.wide .dock {
+  grid-area: dock;
+  overflow: auto;
+  position: static;
+}
+.below.wide .zoom {
+  display: none;
+}
+.below.wide .keys {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(44px, 1fr);
+  height: 100%;
+}
+.below.wide .extras {
+  inset: 0 0 0 73px;
+  max-height: none;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+}
+.below.wide .tools {
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.below.wide .tools > span {
+  padding: 5px 0 2px;
+  font-size: 10px;
+}
+.remote.below.wide .tools button {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1.1;
+  white-space: normal;
+}
+.remote.below.wide .tools button:not([aria-label]) {
+  flex-direction: column;
+  gap: 1px;
+}
+/* The on-screen keyboard leaves one row for the picture and one for the keys. */
+.typing .remote.below.wide {
+  grid-template: "view pad" minmax(0, 1fr) "dock dock" auto / minmax(0, 1fr) minmax(0, 1fr);
+}
+.typing .below.wide .keys {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  height: auto;
+}
+.typing .below.wide .extras {
+  inset: 0 0 60px;
+}
+
+@media (min-width: 750px) {
+  @container (max-width: 480px) {
+    .split .tools > span {
+      font-size: 0;
+    }
+    .split .remote:not(.compact) .keys {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+}
+
+/* Next to a terminal on a phone. A tap on the picture clicks. */
+.compact .zoom {
+  display: none;
+}
+.remote.compact .keys {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.remote.compact .keys button {
+  flex: none;
+  flex-direction: row;
+  gap: 6px;
+  padding-inline: 10px;
+}
+.layout-menu > svg:last-child {
+  width: 14px;
+}
+.side .tools .layout-menu > svg:last-child,
+.wide .tools .layout-menu > svg:last-child {
+  display: none;
+}

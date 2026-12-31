@@ -1,11 +1,18 @@
 import { useRef, useEffect, useState, type RefObject } from "react";
+import { click, middle, spotAt, type Spot } from "../lib/remote-pointer";
 import { center, fillFactor, scrollFor, spread, zoomBy, type Point, type Scale } from "../lib/gestures";
 
 /**
  * Size and position of the remote picture: pinch to zoom, drag to pan, and
- * Fit. Touches here never reach noVNC, except one tap when direct is on.
+ * Fit. Touches here never reach noVNC, except one tap when direct is on, which
+ * also moves the pointer's spot.
  */
-export function useDisplay(host: RefObject<HTMLDivElement | null>, connected: boolean, direct: boolean) {
+export function useDisplay(
+  host: RefObject<HTMLDivElement | null>,
+  connected: boolean,
+  direct: boolean,
+  spot: RefObject<Spot>,
+) {
   const stage = useRef<HTMLDivElement>(null),
     adjust = useRef<(value: string | number) => void>(() => {});
   const allowClick = useRef(direct);
@@ -14,6 +21,7 @@ export function useDisplay(host: RefObject<HTMLDivElement | null>, connected: bo
   function nudge() {
     const canvas = host.current!.querySelector("canvas")!,
       rect = canvas.getBoundingClientRect();
+    spot.current = middle();
     for (const delta of [2, 0])
       canvas.dispatchEvent(
         new MouseEvent("mousemove", {
@@ -83,14 +91,8 @@ export function useDisplay(host: RefObject<HTMLDivElement | null>, connected: bo
       const touches = Array.from(e.touches).filter((t) => frame.contains(t.target as Node));
       if (!touches.length) {
         if (tap && e.type === "touchend" && allowClick.current) {
-          const rect = canvas.getBoundingClientRect();
-          if (start.x >= rect.left && start.x < rect.right && start.y >= rect.top && start.y < rect.bottom) {
-            const pos = { clientX: start.x, clientY: start.y, bubbles: true, cancelable: true };
-            canvas.dispatchEvent(new MouseEvent("mousedown", { ...pos, buttons: 1 }));
-            // noVNC's mouse capture proxy must receive the release.
-            const target = "setCapture" in canvas ? canvas : window;
-            target.dispatchEvent(new MouseEvent("mouseup", pos));
-          }
+          const tapped = spotAt(canvas, start.x, start.y);
+          if (tapped) click(canvas, (spot.current = tapped));
         }
         tap = false;
         return;

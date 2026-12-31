@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { AgentProvider, CodingAgentSession, DeviceId, T3Thread } from "../../../../shared/types";
 import { Loading } from "../../components/Loading";
 import { Menu } from "../../components/Menu";
 import { providerNames } from "../../lib/agents";
 import { ProcessRow } from "./ProcessRow";
+import { StopDialog } from "./StopDialog";
 
 interface Props {
   agents?: CodingAgentSession[];
@@ -15,6 +17,8 @@ interface Props {
 }
 
 export function Processes({ agents, host, threads, provider, setProvider }: Props) {
+  // Kept here, because a row moves when its process becomes idle.
+  const [stopping, setStopping] = useState<CodingAgentSession>();
   if (!agents) return <Loading />;
   const providers = [...new Set(agents.map((a) => a.provider))];
   // Its last process may have ended.
@@ -47,12 +51,21 @@ export function Processes({ agents, host, threads, provider, setProvider }: Prop
                 {name} <small>{members.length}</small>
               </h3>
               {members.map((agent) => (
-                <ProcessRow key={agent.id} agent={agent} host={host} thread={threads.get(agent.id)} />
+                <ProcessRow
+                  key={agent.id}
+                  agent={agent}
+                  host={host}
+                  thread={threads.get(agent.id)}
+                  stop={() => setStopping(agent)}
+                />
               ))}
             </section>
           ),
       )}
       {!agents.length && <p>No coding agents are running.</p>}
+      {stopping && (
+        <StopDialog agent={stopping} thread={threads.get(stopping.id)} close={() => setStopping(undefined)} />
+      )}
     </>
   );
 }

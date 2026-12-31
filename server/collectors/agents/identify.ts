@@ -36,6 +36,8 @@ export function identifyAgent(command: string): AgentKind | null {
   }
   switch (program) {
     case "t3":
+      // The same program also sends messages, for Fleet and for agents.
+      if (words.includes("thread")) return null;
       return { provider: "t3", name: "T3 Code server", app: true, bundleId: APPS["T3 Code"]!.bundleId };
     case "claude":
       return { provider: "claude", name: "Claude Code", app: false };

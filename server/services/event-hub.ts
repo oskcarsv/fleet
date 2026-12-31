@@ -79,6 +79,15 @@ export class EventHub {
     }
   }
 
+  /** For changes that viewers should see at once. */
+  refreshAgents(): void {
+    inBackground("agent scan", this.#pushAgents());
+  }
+
+  refreshThreads(): void {
+    inBackground("T3 Code scan", this.#pushT3());
+  }
+
   /** Repeats a task, but never starts it again while it is still running. */
   #every(ms: number, task: () => Promise<unknown>): void {
     let busy = false;

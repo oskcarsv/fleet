@@ -1,21 +1,20 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { center, spread, twoFingers } from "../lib/gestures";
+import { click, clientPoint, mouse, type Spot } from "../lib/remote-pointer";
 
 /**
  * Turns touches on the pad into mouse events on noVNC's canvas: drag to move,
  * tap to click, double tap to double-click or drag, two fingers to scroll or
- * right-click.
+ * right-click. The spot is where the pointer is, for others to use as well.
  */
-export function useTrackpad(host: RefObject<HTMLDivElement | null>) {
+export function useTrackpad(host: RefObject<HTMLDivElement | null>, spot: RefObject<Spot>) {
   const pad = useRef<HTMLDivElement>(null),
     cursor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const canvas = host.current!.querySelector("canvas")!,
       stage = host.current!.parentElement!,
       surface = pad.current!;
-    let x = 0.5,
-      y = 0.5,
-      start = 0,
+    let start = 0,
       last = 0,
       fingers = 0,
       travel = 0,
@@ -26,10 +25,8 @@ export function useTrackpad(host: RefObject<HTMLDivElement | null>) {
       gap = 0,
       pair: ReturnType<typeof twoFingers> = null;
     function position() {
-      const rect = canvas.getBoundingClientRect(),
-        frame = surface.closest(".remote")?.getBoundingClientRect() ?? rect;
-      const clientX = rect.left + x * rect.width,
-        clientY = rect.top + y * rect.height;
+      const frame = (surface.closest(".remote") ?? canvas).getBoundingClientRect(),
+        { clientX, clientY } = clientPoint(canvas, spot.current);
       if (cursor.current) {
         const view = stage.getBoundingClientRect();
         cursor.current.style.transform =
@@ -52,20 +49,8 @@ export function useTrackpad(host: RefObject<HTMLDivElement | null>) {
       stage.scrollLeft += p.clientX - Math.max(view.left, Math.min(view.right - 12, p.clientX));
       stage.scrollTop += p.clientY - Math.max(view.top, Math.min(view.bottom - 12, p.clientY));
     }
-    function mouse(type: string, button = 0) {
-      // noVNC 1.7 captures after mousedown. Its window proxy forwards
-      // mouseup to the canvas and removes the full-page capture overlay.
-      const target = type === "mouseup" && !("setCapture" in canvas) ? window : canvas;
-      target.dispatchEvent(
-        new MouseEvent(type, {
-          ...position(),
-          button,
-          buttons: type === "mouseup" ? 0 : button === 2 ? 2 : drag || type === "mousedown" ? 1 : 0,
-        }),
-      );
-    }
     function release() {
-      if (drag) mouse("mouseup");
+      if (drag) mouse(canvas, spot.current, "mouseup");
       drag = false;
       fingers = 0;
       last = 0;
@@ -106,17 +91,20 @@ export function useTrackpad(host: RefObject<HTMLDivElement | null>) {
       travel += dist;
       if (secondTap && !drag) {
         drag = true;
-        mouse("mousedown");
+        mouse(canvas, spot.current, "mousedown");
       }
       if (fingers === 2) {
         canvas.dispatchEvent(new WheelEvent("wheel", { ...position(), deltaX: -dx * 3, deltaY: -dy * 3 }));
         return;
       }
       const gain = 1 + Math.min(1.6, dist / 14);
-      x = Math.max(0, Math.min(1, x + (dx * gain) / Math.max(1, canvas.clientWidth)));
-      y = Math.max(0, Math.min(1, y + (dy * gain) / Math.max(1, canvas.clientHeight)));
+      const { x, y } = spot.current;
+      spot.current = {
+        x: Math.max(0, Math.min(1, x + (dx * gain) / Math.max(1, canvas.clientWidth))),
+        y: Math.max(0, Math.min(1, y + (dy * gain) / Math.max(1, canvas.clientHeight))),
+      };
       follow();
-      mouse("mousemove");
+      mouse(canvas, spot.current, "mousemove", { held: drag });
     };
     surface.ontouchend = (e) => {
       e.preventDefault();
@@ -127,8 +115,7 @@ export function useTrackpad(host: RefObject<HTMLDivElement | null>) {
       }
       if (fingers <= 2 && travel < 10 && !pair && (secondTap || Date.now() - start < 350)) {
         const button = fingers === 2 ? 2 : 0;
-        mouse("mousedown", button);
-        mouse("mouseup", button);
+        click(canvas, spot.current, button);
         last = button || secondTap ? 0 : Date.now();
       } else last = 0;
       fingers = 0;
@@ -138,12 +125,14 @@ export function useTrackpad(host: RefObject<HTMLDivElement | null>) {
     observer.observe(canvas);
     observer.observe(stage);
     stage.addEventListener("scroll", position);
+    canvas.addEventListener("mousemove", position); // Others move the pointer too.
     window.addEventListener("blur", release);
     return () => {
       release();
       observer.disconnect();
       window.removeEventListener("blur", release);
       stage.removeEventListener("scroll", position);
+      canvas.removeEventListener("mousemove", position);
     };
   }, []);
   return { pad, cursor };

@@ -1,9 +1,15 @@
 import type { RefObject } from "react";
 import { MousePointer2 } from "lucide-react";
+import type { Spot } from "../../lib/remote-pointer";
 import { useTrackpad } from "../../hooks/useTrackpad";
 
-export function Trackpad({ host }: { host: RefObject<HTMLDivElement | null> }) {
-  const { pad, cursor } = useTrackpad(host);
+interface Props {
+  host: RefObject<HTMLDivElement | null>;
+  spot: RefObject<Spot>;
+}
+
+export function Trackpad({ host, spot }: Props) {
+  const { pad, cursor } = useTrackpad(host, spot);
   return (
     <>
       <div className="cursor" ref={cursor}>

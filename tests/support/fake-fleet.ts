@@ -24,13 +24,17 @@ const device = (id: FleetDevice["id"], name: string, more: Partial<FleetDevice> 
   supportsTelemetry: false,
   ...more,
 });
-const mac = { os: "macOS", supportsVnc: true, supportsTerminal: true } as const;
+const mac = { os: "macOS", supportsVnc: true, supportsTerminal: true, supportsTelemetry: true } as const;
 
 /** Serves a built client with made-up data. It touches nothing on this computer. */
 export async function serveFakeFleet(
   client: string,
   events: ServerEvent[] = [],
-  options: { appIcon?: (bundleId: string) => Promise<Buffer> } = {},
+  options: {
+    appIcon?: (bundleId: string) => Promise<Buffer>;
+    /** Answers by path, besides the usual ones. */
+    answers?: Record<string, (body: string) => unknown>;
+  } = {},
 ) {
   const screen = new FakeMac();
   const sessions: TmuxSession[] = [
@@ -55,9 +59,10 @@ export async function serveFakeFleet(
       const answers: Record<string, unknown> = {
         "/api/tmux": sessions,
         "/api/services": [],
+        "/api/apps": [],
         "/api/files": { deviceId: "mac-mini", root: "/", path: "/", parent: null, entries: [] },
       };
-      const answer = answers[path] ?? { ok: true };
+      const answer = (await options.answers?.[path]?.(body)) ?? answers[path] ?? { ok: true };
       res.setHeader("Content-Type", "application/json").end(JSON.stringify(answer));
       return;
     }

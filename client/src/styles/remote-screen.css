@@ -47,8 +47,9 @@
   align-items: center;
   justify-content: center;
 }
-.tools span {
+.tools > span {
   font-size: 12px;
+  white-space: nowrap;
   padding: 0 8px;
 }
 .zoom .segment {
@@ -75,6 +76,25 @@
   color: var(--sub);
   font-size: 13px;
 }
+.clicks {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  max-width: 100%;
+  background: var(--solid);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.clicks .handle {
+  touch-action: none;
+  cursor: grab;
+  color: var(--sub);
+  padding: 0;
+}
+.full:not(.showing) .clicks {
+  display: none;
+}
+
 .remote.full {
   position: fixed;
   inset: var(--top, 0) 0 auto;
@@ -105,10 +125,9 @@
   position: static;
 }
 @media (max-width: 749px) {
-  .remote .tools span {
+  .remote .tools > span {
     font-size: 11px;
     padding: 0 2px;
-    white-space: nowrap;
   }
   .tools {
     justify-content: space-around;
@@ -141,7 +160,7 @@
   height: 76px;
 }
 @media (max-width: 374px) {
-  .remote .tools span {
+  .remote .tools > span {
     font-size: 0;
   }
 }

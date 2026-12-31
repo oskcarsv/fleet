@@ -8,6 +8,9 @@ export class FakeMac {
   /** Keys as "+keysym" and "-keysym", in hexadecimal. */
   readonly keys: string[] = [];
   clicks = 0;
+  /** Changes of the mouse buttons, as "mask@x,y". */
+  readonly buttons: string[] = [];
+  #mask = 0;
   /** How often someone signed in. */
   signIns = 0;
   /** Sign-in method to offer: 30 is Apple's, 2 a VNC password, 1 none. */
@@ -90,7 +93,12 @@ export class FakeMac {
         const message = await this.#read(7);
         this.keys.push((message[0] ? "+" : "-") + message.readUInt32BE(3).toString(16));
       } else if (type === 5) {
-        if ((await this.#read(5))[0]! & 1) this.clicks++;
+        const pointer = await this.#read(5);
+        const mask = pointer[0]!;
+        if (mask & 1) this.clicks++;
+        if (mask !== this.#mask)
+          this.buttons.push(`${mask}@${pointer.readUInt16BE(1)},${pointer.readUInt16BE(3)}`);
+        this.#mask = mask;
       } else if (type === 6) {
         await this.#read(Math.abs((await this.#read(7)).readInt32BE(3)));
       } else throw new Error(`Unexpected message ${type}`);
