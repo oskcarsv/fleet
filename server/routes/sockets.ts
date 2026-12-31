@@ -19,6 +19,7 @@ export function socketRoutes(network: Network, hub: EventHub) {
     "/ws/terminal": async (query) => {
       const device = await network.mac(query.get("device"));
       const session = parseSessionName(query.get("session"));
+      const create = query.get("create") === "1";
       const requested = query.get("folder");
       if (requested && !device.isHost) {
         throw new HttpError("Folders open only on the host", "unsupported_device", 400);
@@ -28,7 +29,7 @@ export function socketRoutes(network: Network, hub: EventHub) {
       const rows = clampSize(query.get("rows"), 24);
       return (ws) => {
         try {
-          openTerminal(ws, device, { session, folder, cols, rows });
+          openTerminal(ws, device, { session, create, folder, cols, rows });
         } catch (error) {
           // Browsers hide failed handshakes, so report this inside the socket.
           ws.send(JSON.stringify({ type: "error", message: publicMessage(error) }));

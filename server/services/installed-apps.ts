@@ -49,12 +49,12 @@ export class InstalledApps {
     const known = APPS.get(id);
     if (!known) return Promise.resolve(null);
     let entry = this.#found.get(id);
-    if (!entry || entry.until < Date.now()) {
+    if (!entry || entry.until < performance.now()) {
       const path = this.#find(id, known.name).catch((error: Error) => {
         console.error(`apps: ${id} could not be looked up: ${error.message}`);
         return null;
       });
-      entry = { until: Date.now() + REMEMBER_MS, path };
+      entry = { until: performance.now() + REMEMBER_MS, path };
       this.#found.set(id, entry);
     }
     return entry.path;

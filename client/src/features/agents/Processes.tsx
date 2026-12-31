@@ -64,7 +64,12 @@ export function Processes({ agents, host, threads, provider, setProvider }: Prop
       )}
       {!agents.length && <p>No coding agents are running.</p>}
       {stopping && (
-        <StopDialog agent={stopping} thread={threads.get(stopping.id)} close={() => setStopping(undefined)} />
+        <StopDialog
+          agent={stopping}
+          gone={!agents.some((a) => a.id === stopping.id)}
+          thread={threads.get(stopping.id)}
+          close={() => setStopping(undefined)}
+        />
       )}
     </>
   );

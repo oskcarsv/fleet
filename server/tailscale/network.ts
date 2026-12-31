@@ -15,13 +15,14 @@ export class Network {
   selfDnsName: string | null = null;
   #devices: FleetDevice[] = parseTailscaleStatus(null);
   #latency = new Map<DeviceId, number | null>();
-  #fetchedAt = 0;
+  readonly #pings = new Map<DeviceId, Promise<number | null>>();
+  #fetchedAt = -Infinity;
   #lastError = "";
   #macLookup = "";
   readonly #loadOnce = shareWhilePending(() => this.#load());
 
   async refresh(force = false): Promise<FleetDevice[]> {
-    if (force || Date.now() - this.#fetchedAt > CACHE_MS) {
+    if (force || performance.now() - this.#fetchedAt > CACHE_MS) {
       await this.#loadOnce();
     }
     return this.devices;
@@ -75,9 +76,11 @@ export class Network {
       this.#devices.find((device) => device.isHost) ??
       this.#devices.find((device) => device.id === "mac-mini");
     if (host) Object.assign(host, { isHost: true, online: true });
+    // What was measured before says nothing about a later connection.
+    for (const { id, online } of this.#devices) if (!online) this.#latency.delete(id);
     this.selfIps = findSelfTailscaleIps(status);
     this.selfDnsName = findSelfDnsName(status);
-    this.#fetchedAt = Date.now();
+    this.#fetchedAt = performance.now();
   }
 
   get hostDevice(): FleetDevice {
@@ -114,15 +117,26 @@ export class Network {
       return 0;
     }
     if (!device.online || !device.tailscaleIp) return null;
-    let latency: number | null = null;
-    try {
-      const { stdout } = await tailscale(["ping", "--c", "2", "--timeout", "3s", device.tailscaleIp], 8000);
-      latency = parsePing(stdout);
-    } catch {
-      // No answer in time is a normal result for a sleeping device.
+    // Answers could arrive in another order than the questions, so there is one at a time.
+    let pending = this.#pings.get(device.id);
+    if (!pending) {
+      pending = this.measure(device.tailscaleIp).finally(() => this.#pings.delete(device.id));
+      this.#pings.set(device.id, pending);
     }
-    this.#latency.set(device.id, latency);
+    const latency = await pending;
+    const now = this.#devices.find(({ id }) => id === device.id);
+    if (now?.online && now.tailscaleIp === device.tailscaleIp) this.#latency.set(device.id, latency);
     return latency;
+  }
+
+  /** Milliseconds to an address, null without an answer. */
+  protected async measure(ip: string): Promise<number | null> {
+    try {
+      const { stdout } = await tailscale(["ping", "--c", "2", "--timeout", "3s", ip], 8000);
+      return parsePing(stdout);
+    } catch {
+      return null; // Normal for a sleeping device.
+    }
   }
 }
 

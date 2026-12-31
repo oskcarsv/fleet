@@ -165,6 +165,24 @@ describe("T3 Code", () => {
     assert.deepEqual((await readT3(null)).threads, []);
   });
 
+  test("finds a running thread behind many newer ones", () => {
+    const file = join(base, "many.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec(`
+      CREATE TABLE projection_projects (project_id TEXT, title TEXT, workspace_root TEXT);
+      CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, title TEXT,
+        updated_at TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+      CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, ordinal INTEGER, status TEXT);
+      CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, resolved_at TEXT);
+      INSERT INTO orchestration_v2_projection_runs VALUES ('live', 1, 'running');
+      INSERT INTO orchestration_v2_projection_threads VALUES ('live', 'a', 'T', '2026-01-01', NULL, NULL, '{}');
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250)
+        INSERT INTO orchestration_v2_projection_threads
+        SELECT 'idle-' || i, 'a', 'T', '2026-02-01', NULL, NULL, '{}' FROM n;`);
+    db.close();
+    assert.equal(readThreads(file)[0]?.id, "live");
+  });
+
   test("lists running threads first and jails their folders", async () => {
     const db = new DatabaseSync(join(data, "statev2.sqlite"));
     db.exec(`

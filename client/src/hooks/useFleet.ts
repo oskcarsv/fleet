@@ -16,6 +16,12 @@ export interface TelemetryError {
   message: string;
 }
 
+function onlyOnline<T>(values: Record<string, T>, devices: FleetDevice[]): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(values).filter(([id]) => devices.some((d) => d.id === id && d.online)),
+  );
+}
+
 /** Live state of the whole fleet, from one WebSocket that reconnects by itself. */
 export function useFleet() {
   const [devices, setDevices] = useState<FleetDevice[]>(),
@@ -44,6 +50,9 @@ export function useFleet() {
         switch (m.type) {
           case "devices":
             setDevices(m.devices);
+            // What a device reported before it went offline says nothing about its return.
+            setStats((v) => onlyOnline(v, m.devices));
+            setErrors((v) => onlyOnline(v, m.devices));
             break;
           case "traffic":
             setTraffic(m.traffic);

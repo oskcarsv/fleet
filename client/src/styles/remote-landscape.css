@@ -80,9 +80,15 @@ main.session:has(.remote.side) {
   padding-inline: 4px;
   font-size: 13px;
 }
-/* Safari with its bars. Pinching still zooms, and Fit appears on the picture. */
-@media (max-height: 370px) {
+/* Too low for both groups of buttons, also when a message takes a line. Pinching
+   still zooms, and Fit appears on the picture. */
+@media (max-height: 400px) {
   .side .zoom > button {
+    display: none;
+  }
+}
+@media (max-height: 540px) {
+  .content:has(> [role="status"], > [role="alert"]) .side .zoom > button {
     display: none;
   }
 }

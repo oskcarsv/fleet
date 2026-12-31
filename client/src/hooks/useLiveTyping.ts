@@ -4,6 +4,18 @@ import { keysyms, mods, type Keys } from "../lib/keys";
 /** On-screen keyboards type curly quotes, which break commands. */
 const straightQuotes = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
 
+/** What on-screen keyboards delete, as the keys that do the same on a Mac. */
+function deletion(inputType = ""): [key: number, modifiers: number[]] {
+  return [
+    inputType.endsWith("Forward") ? keysyms.Delete : keysyms.Backspace,
+    inputType.startsWith("deleteWord")
+      ? [mods["⌥"]]
+      : /^delete(Soft|Hard)Line/.test(inputType)
+        ? [mods["⌘"]]
+        : [],
+  ];
+}
+
 /**
  * Sends everything typed in a hidden field to the Mac at once. The field
  * always holds one space, so that Backspace has something to delete.
@@ -71,7 +83,7 @@ export function useLiveTyping(
         return;
       }
       if (e.inputType?.startsWith("delete") || (!value && !text)) {
-        if (!["Backspace", "Delete"].includes(handled)) remote.press(keysyms.Backspace);
+        if (!["Backspace", "Delete"].includes(handled)) remote.press(...deletion(e.inputType));
       } else if (text !== commit && text !== handled) remote.type(straightQuotes(text));
       handled = "";
       commit = "";

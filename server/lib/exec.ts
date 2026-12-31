@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 export interface RunResult {
   code: number | null;
@@ -6,7 +6,10 @@ export interface RunResult {
   stderr: string;
 }
 
-/** Runs a program without a shell. Resolves for any exit code. */
+/**
+ * Runs a program without a shell. Resolves for any exit code. Past the time
+ * limit it fails at once, and whatever the program has started ends with it.
+ */
 export function run(
   command: string,
   args: string[],
@@ -14,16 +17,23 @@ export function run(
 ): Promise<RunResult> {
   const { timeoutMs = 10_000, input, maxBytes = 16 * 1024 * 1024 } = options;
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], detached: true });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;
-    let failure: Error | null = null;
     const stop = (message: string) => {
-      failure ??= new Error(message);
-      child.kill("SIGKILL");
+      clearTimeout(timer);
+      reject(new Error(message));
+      endGroup(child);
+      // A process that got away must not keep the pipes open.
+      for (const stream of child.stdio) stream?.destroy();
     };
     const timer = setTimeout(() => stop(`${command} timed out`), timeoutMs);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    if (!hasPipes(child)) return; // The error follows.
     const collect = (into: Buffer[]) => (chunk: Buffer) => {
       size += chunk.length;
       if (size > maxBytes) stop(`${command} produced too much output`);
@@ -31,24 +41,32 @@ export function run(
     };
     child.stdout.on("data", collect(out));
     child.stderr.on("data", collect(err));
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (failure) reject(failure);
-      else {
-        resolve({
-          code,
-          stdout: Buffer.concat(out).toString("utf8"),
-          stderr: Buffer.concat(err).toString("utf8"),
-        });
-      }
+      resolve({
+        code,
+        stdout: Buffer.concat(out).toString("utf8"),
+        stderr: Buffer.concat(err).toString("utf8"),
+      });
     });
     child.stdin.on("error", () => {}); // The program may exit before reading.
     child.stdin.end(input);
   });
+}
+
+/**
+ * Without free file descriptors, spawn() returns a child that has no pipes, and
+ * reports the error later. Unless someone listens for it by then, Fleet ends.
+ */
+export const hasPipes = (child: ChildProcess): boolean => child.stdout !== undefined;
+
+/** Ends a child that was started as the leader of its own group, with everything in the group. */
+function endGroup(child: ChildProcess): void {
+  try {
+    if (child.pid) process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL"); // The group is already gone.
+  }
 }
 
 /** Working directory of each process that this user may inspect. */

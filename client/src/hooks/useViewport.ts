@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 /**
  * The on-screen keyboard covers the page without resizing it on iOS. The
- * styles read the visible area from --top and --height, and .typing.
+ * styles read the visible area from --top, --height and --bottom, and .typing.
  */
 export function useViewport(): void {
   useEffect(() => {
@@ -13,6 +13,8 @@ export function useViewport(): void {
       root.classList.toggle("typing", innerHeight - viewport.height > 120);
       root.style.setProperty("--height", viewport.height + "px");
       root.style.setProperty("--top", viewport.offsetTop + "px");
+      const below = innerHeight - viewport.offsetTop - viewport.height;
+      root.style.setProperty("--bottom", Math.max(0, below) + "px");
     };
     window.addEventListener("resize", resize);
     resize();

@@ -105,6 +105,7 @@ let latest: { at: number; result: Promise<LocalService[]> } | null = null;
 
 /** Several devices may ask at once, so they share one short-lived scan. */
 export function listServices(): Promise<LocalService[]> {
-  if (!latest || Date.now() - latest.at > CACHE_MS) latest = { at: Date.now(), result: collect() };
+  if (!latest || performance.now() - latest.at > CACHE_MS)
+    latest = { at: performance.now(), result: collect() };
   return latest.result;
 }

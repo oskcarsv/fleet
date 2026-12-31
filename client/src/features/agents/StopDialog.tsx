@@ -13,13 +13,15 @@ import { ThreadsWarning } from "./ThreadsWarning";
 
 interface Props {
   agent: CodingAgentSession;
+  /** It ended since the question came up. */
+  gone: boolean;
   /** The T3 Code thread that runs in it. */
   thread?: T3Thread;
   close: () => void;
 }
 
 /** Asks a process to stop. Only when it does not, a second question offers to end it by force. */
-export function StopDialog({ agent, thread, close }: Props) {
+export function StopDialog({ agent, gone, thread, close }: Props) {
   const [force, setForce] = useState(false),
     [busy, setBusy] = useState(false),
     [warned, setWarned] = useState(false),
@@ -59,7 +61,7 @@ export function StopDialog({ agent, thread, close }: Props) {
       key={String(force)}
       title={(force ? "Force kill " : "Stop ") + agent.name + "?"}
       action={busy ? "Stopping" : force ? "Force kill" : "Stop process"}
-      disabled={busy || (isT3 && !warned)}
+      disabled={busy || gone || (isT3 && !warned)}
       close={close}
       confirm={() => void stop()}
     >
@@ -76,6 +78,11 @@ export function StopDialog({ agent, thread, close }: Props) {
       </p>
       {thread && <p className="warn">The T3 Code thread “{thread.title}” runs in it. Its turn ends too.</p>}
       {isT3 && <ThreadsWarning accepted={warned} accept={setWarned} />}
+      {gone && !busy && (
+        <p className="warn" role="status">
+          This process has already ended.
+        </p>
+      )}
       {failure && (
         <p className="warn" role="alert">
           {failure}

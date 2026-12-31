@@ -3,6 +3,8 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import type { DeviceId, TerminalClientMessage, TerminalServerMessage } from "../../../shared/types";
 import { ws } from "../lib/api";
+import { toast } from "../lib/feedback";
+import { byteSize, parts } from "../lib/text";
 
 function palette(dark: boolean) {
   return dark
@@ -14,12 +16,28 @@ function palette(dark: boolean) {
 const withCtrl = (data: string) =>
   /^[@-_`a-z ]$/.test(data) ? String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31) : data;
 
+/** The server closes the connection on larger messages, and when too much input waits. */
+const PART_LENGTH = 32 * 1024;
+const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+
+/** The user has gone on to the remote screen, a dialog or a field, or full screen covers the terminal. */
+const focusTaken = () =>
+  !!document.querySelector(".remote.full, dialog[open]") ||
+  !!document.activeElement?.closest(".remote, input, textarea, select");
+
+export interface Connection {
+  /** An empty name is a plain shell. */
+  session: string;
+  /** The session must not exist yet, so that nobody else's is attached by accident. */
+  create?: boolean;
+}
+
 interface Options {
   device: DeviceId;
   dark: boolean;
   folder?: string;
-  /** A new object opens a new shell. An empty name is a plain shell. */
-  connection: { session: string };
+  /** A new object opens a new shell. */
+  connection: Connection;
 }
 
 /** Runs xterm.js in the host element, connected to a shell on the Mac. */
@@ -28,7 +46,8 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
     term = useRef<Terminal | null>(null),
     sticky = useRef(false);
   const [status, setStatus] = useState(""),
-    [ctrl, setCtrl] = useState(false);
+    [ctrl, setCtrl] = useState(false),
+    [begun, setBegun] = useState(false);
   function holdCtrl(on: boolean) {
     sticky.current = on;
     setCtrl(on);
@@ -47,8 +66,10 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
       t.open(host.current!);
       fit.fit();
       const query = new URLSearchParams({ device, cols: String(t.cols), rows: String(t.rows) });
-      if (connection.session) query.set("session", connection.session);
-      else if (folder) query.set("folder", folder);
+      if (connection.session) {
+        query.set("session", connection.session);
+        if (connection.create) query.set("create", "1");
+      } else if (folder) query.set("folder", folder);
       const socket = new WebSocket(ws("terminal?" + query));
       socket.binaryType = "arraybuffer";
       const send = (m: TerminalClientMessage) => {
@@ -61,17 +82,23 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
           holdCtrl(false);
           data = withCtrl(data);
         }
-        send({ type: "input", data });
+        if (byteSize(data) > MAX_INPUT_BYTES) {
+          toast("This is over 4 MB, too much to paste. Send it as a file.");
+          return;
+        }
+        for (const part of parts(data, PART_LENGTH)) send({ type: "input", data: part });
       });
       const observer = new ResizeObserver(() => fit.fit());
       observer.observe(host.current!);
       setStatus("Connecting");
+      setBegun(false);
       holdCtrl(false);
       let ended = false;
       socket.onopen = () => {
         setStatus("Connected");
         resize();
-        t.focus();
+        setBegun(true);
+        if (!focusTaken()) t.focus();
       };
       socket.onmessage = (e) => {
         if (typeof e.data !== "string") {
@@ -80,6 +107,8 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
         }
         const msg: TerminalServerMessage = JSON.parse(e.data);
         ended = true;
+        // What tmux answers when the name of a new session is taken.
+        if (msg.type === "error" || msg.code === 1) setBegun(false);
         setStatus(msg.type === "error" ? msg.message : "Exited · " + (msg.code ?? "unknown code"));
         socket.close();
       };
@@ -112,6 +141,8 @@ export function useTerminal({ device, dark, folder, connection }: Options) {
   return {
     host,
     status,
+    /** The shell or session was there. */
+    begun,
     ctrl,
     holdCtrl,
     /** Sends characters as if they were typed. */

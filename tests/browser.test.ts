@@ -15,11 +15,38 @@ const SECRET = "made-up-password";
 /** DevTools modifier bit of ⌘. */
 const META = 4;
 
+const agent = {
+  cpuPercent: 0,
+  memMb: 1,
+  uptimeSeconds: 1,
+  health: "active",
+  command: "x",
+  pid: 1,
+} as const;
+const agents: CodingAgentSession[] = [
+  { ...agent, id: "1", name: "T3 Code server", provider: "t3", bundleId: "installed" },
+  { ...agent, id: "2", name: "Antigravity app", provider: "antigravity", bundleId: "missing" },
+  { ...agent, id: "3", name: "T3 Code app", provider: "t3", bundleId: "missing" },
+  { ...agent, id: "4", name: "Claude Code", provider: "claude" },
+];
+const threads: T3Thread[] = [
+  {
+    ...{ id: "thread:1", title: "Fix the build", project: "demo", status: "running", provider: "claude" },
+    ...{ lastActiveAt: new Date().toISOString(), url: null },
+  },
+];
+const telemetry: SystemTelemetry = {
+  ...{ deviceId: "mac-mini", collectedAt: new Date().toISOString(), cpuPercent: 12.5 },
+  ...{ memoryUsedBytes: 8, memoryTotalBytes: 16, diskUsedBytes: 1, diskTotalBytes: 4 },
+  ...{ uptimeSeconds: 7200, batteryPercent: null, batteryCharging: null, topProcesses: [] },
+};
+
 describe("in a browser", { skip: !browser && "No headless Chromium found" }, () => {
   let out: string, page: Page, close: () => Promise<void>;
   let fleet: Awaited<ReturnType<typeof serveFakeFleet>>;
   /** What the server answers to a message, when a test holds it back. */
   let delivery: Promise<unknown> | undefined;
+  let cursorRuns = false;
   const cursor = () => page.run<string>(`getComputedStyle(document.querySelector(".screen canvas")).cursor`);
   /** Moves over the middle of the picture. */
   async function hover() {
@@ -91,32 +118,8 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
       encoding: "utf8",
     });
     assert.equal(build.status, 0, build.stderr);
-    const agent = {
-      cpuPercent: 0,
-      memMb: 1,
-      uptimeSeconds: 1,
-      health: "active",
-      command: "x",
-      pid: 1,
-    } as const;
-    const agents: CodingAgentSession[] = [
-      { ...agent, id: "1", name: "T3 Code server", provider: "t3", bundleId: "installed" },
-      { ...agent, id: "2", name: "Antigravity app", provider: "antigravity", bundleId: "missing" },
-      { ...agent, id: "3", name: "T3 Code app", provider: "t3", bundleId: "missing" },
-      { ...agent, id: "4", name: "Claude Code", provider: "claude" },
-    ];
-    const threads: T3Thread[] = [
-      {
-        ...{ id: "thread:1", title: "Fix the build", project: "demo", status: "running", provider: "claude" },
-        ...{ lastActiveAt: new Date().toISOString(), url: null },
-      },
-    ];
-    const telemetry: SystemTelemetry = {
-      ...{ deviceId: "mac-mini", collectedAt: new Date().toISOString(), cpuPercent: 12.5 },
-      ...{ memoryUsedBytes: 8, memoryTotalBytes: 16, diskUsedBytes: 1, diskTotalBytes: 4 },
-      ...{ uptimeSeconds: 7200, batteryPercent: null, batteryCharging: null, topProcesses: [] },
-    };
     const events: ServerEvent[] = [
+      { type: "clipboard", clipboard: { items: [], macSyncEnabled: false } },
       { type: "agents", agents },
       { type: "t3", t3: { url: null, threads } },
       { type: "telemetry", telemetry },
@@ -130,7 +133,7 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
       answers: {
         "/api/apps": () => [
           { bundleId: "installed", name: "T3 Code (Beta)", provider: "t3", running: true },
-          { bundleId: "missing", name: "Cursor", provider: "cursor", running: false },
+          { bundleId: "missing", name: "Cursor", provider: "cursor", running: cursorRuns },
         ],
         "/api/agents/stop": (body) => ({ ok: true, running: !JSON.parse(body).force }),
         "/api/t3/message": () => delivery,
@@ -593,6 +596,271 @@ describe("in a browser", { skip: !browser && "No headless Chromium found" }, () 
     await requested("/api/tmux/kill " + JSON.stringify(body));
     await page.click("New session");
     await page.until(`document.querySelector(".terminal")`);
-    await requested("session=session-1");
+    await requested("session=session-1&create=1");
+  });
+
+  test("attaches when it reconnects, unless the name of the new session was taken", async () => {
+    const opened = () => fleet.requests.filter((r) => r.startsWith("/ws/terminal"));
+    async function reconnect() {
+      const before = opened().length;
+      await page.click("Reconnect");
+      for (let i = 0; i < 40 && opened().length === before; i++)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      await page.until(`document.querySelector(".shell-header").textContent.includes("Connected")`);
+      return opened().at(-1)!.includes("create=1");
+    }
+    await page.until(`document.querySelector(".shell-header").textContent.includes("Connected")`);
+    fleet.terminal!.send(JSON.stringify({ type: "exit", code: 1 }));
+    assert.equal(await reconnect(), true);
+    fleet.terminal!.close();
+    assert.equal(await reconnect(), false);
+  });
+
+  const toast = (text: string) =>
+    page.until(`document.querySelector(".toast")?.textContent.includes(${JSON.stringify(text)})`);
+
+  test("sends a long paste in parts, and refuses one that the server would not take", async () => {
+    const paste = (length: number) =>
+      page.run(`(() => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", "x".repeat(${length}));
+        document.querySelector(".xterm-helper-textarea")
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      })()`);
+    fleet.typed.length = 0;
+    await paste(5_000_000);
+    await toast("too much to paste");
+    await paste(3_000_000);
+    const total = () => fleet.typed.reduce((sum, text) => sum + text.length, 0);
+    for (let i = 0; i < 100 && total() < 3_000_000; i++)
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(total(), 3_000_000);
+    assert.ok(fleet.typed.every((text) => text.length < 100_000));
+  });
+
+  test("does not paste into a shell that was opened meanwhile", async () => {
+    await page.run(`navigator.clipboard
+      ? (navigator.clipboard.readText = () => new Promise((resolve) => (window.answer = resolve)))
+      : Object.defineProperty(navigator, "clipboard", {
+          value: { readText: () => new Promise((resolve) => (window.answer = resolve)) } }) && 0`);
+    fleet.typed.length = 0;
+    await page.click("Paste");
+    fleet.terminal!.close();
+    await page.click("Reconnect");
+    await page.until(`document.querySelector(".shell-header").textContent.includes("Connected")`);
+    await page.run(`answer("for the old shell")`);
+    await page.click("Paste");
+    await page.run(`answer("for this one")`);
+    for (let i = 0; i < 40 && !fleet.typed.length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(fleet.typed, ["for this one"]);
+  });
+
+  test("keeps a text that is too long for the shared clipboard", async () => {
+    await page.click("Files");
+    const field = `document.querySelector("textarea[aria-label='Shared text']")`;
+    await page.until(field);
+    await page.run(`(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set
+        .call(${field}, "ñ".repeat(600_000));
+      ${field}.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await page.click("Send");
+    await toast("over 1 MB");
+    assert.equal(await page.run(`${field}.value.length`), 600_000);
+  });
+
+  test("shows no old or impossible readings", async () => {
+    await page.click("Fleet");
+    await page.click("Activity");
+    const mini = `document.querySelector(".activity article[aria-label='Mac mini']").textContent`;
+    await page.until(`${mini}.includes("2h 0m")`);
+    fleet.push({ type: "telemetry", telemetry: { ...telemetry, diskUsedBytes: 0, diskTotalBytes: 0 } });
+    await page.until(`${mini}.includes("Disk—")`);
+    fleet.push({ type: "telemetry-error", deviceId: "mac-mini", code: "failed", message: "No answer" });
+    await page.until(`${mini}.includes("No answer")`);
+    assert.equal(await page.run(`${mini}.includes("2h 0m")`), false);
+    fleet.push({ type: "telemetry", telemetry });
+    await page.until(`${mini}.includes("2h 0m")`);
+    await page.click("Devices");
+  });
+
+  test("dialogs follow what they are about", async () => {
+    await page.click("Agents");
+    await page.click("Message to Fix the build");
+    await page.until(`document.activeElement.matches("dialog textarea")`);
+    await page.send("Input.insertText", { text: "Draft" });
+    fleet.push({ type: "t3", t3: { url: null, threads: [{ ...threads[0]!, status: "waiting" }] } });
+    await page.until(`document.querySelector("dialog").textContent.includes("needs you")`);
+    fleet.push({ type: "t3", t3: { url: null, threads: [] } });
+    await page.until(`!document.querySelector("[aria-label='Message to Fix the build']")`);
+    assert.equal(await page.run(`document.querySelector("dialog textarea").value`), "Draft");
+    await page.click("Cancel");
+
+    await page.click("Stop Claude Code");
+    await page.until(`document.querySelector("dialog")`);
+    assert.equal(await disabled("Stop process"), false);
+    fleet.push({ type: "agents", agents: agents.filter((a) => a.id !== "4") });
+    await page.until(`document.querySelector("dialog").textContent.includes("already ended")`);
+    assert.equal(await disabled("Stop process"), true);
+    await page.click("Cancel");
+    fleet.push({ type: "agents", agents });
+    fleet.push({ type: "t3", t3: { url: null, threads } });
+  });
+
+  test("does not open an app that was opened meanwhile", async () => {
+    // The list is read every ten seconds, which is too long to wait here.
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `const every = setInterval; window.setInterval = (task, ms) => every(task, Math.min(ms, 100));`,
+    });
+    await page.reload();
+    await page.click("Open Cursor");
+    await page.until(`document.querySelector("dialog")`);
+    assert.equal(await disabled("Open app"), false);
+    cursorRuns = true;
+    await page.until(`document.querySelector("dialog").textContent.includes("already open")`);
+    assert.equal(await disabled("Open app"), true);
+    await page.click("Cancel");
+    cursorRuns = false;
+    await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await page.reload();
+  });
+
+  test("lets go of a mouse button when the focus or the connection is lost", async () => {
+    await page.click("Screen");
+    await signIn("Connect");
+    const layer = `getComputedStyle(document.getElementById("noVNC_mouse_capture_elem")).display`;
+    const buttons = async (count: number) => {
+      for (let i = 0; i < 40 && fleet.screen.buttons.length < count; i++)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      return fleet.screen.buttons.splice(0).map((change) => change.split("@")[0]);
+    };
+    const [x, y] = await hover();
+    fleet.screen.buttons.length = 0;
+    await page.mouse("mousePressed", x, y, { button: "left", clickCount: 1 });
+    assert.deepEqual(await buttons(1), ["1"]);
+    await page.run(`dispatchEvent(new Event("blur"))`);
+    assert.deepEqual(await buttons(1), ["0"]);
+    assert.equal(await page.run(layer), "none");
+    await page.mouse("mouseReleased", x, y, { button: "left", clickCount: 1 });
+
+    await page.mouse("mousePressed", x, y, { button: "left", clickCount: 1 });
+    assert.deepEqual(await buttons(1), ["1"]);
+    fleet.screen.drop();
+    await page.until(`document.querySelector(".connect")`);
+    assert.equal(await page.run(layer), "none");
+    await page.mouse("mouseReleased", x, y, { button: "left", clickCount: 1 });
+  });
+
+  test("a terminal that connects late does not take the keys from the screen", async () => {
+    await page.reload();
+    await signIn("Connect");
+    await page.click("Layout: Screen only");
+    await page.click("With terminal");
+    let ready = () => {};
+    fleet.terminalReady = new Promise((resolve) => (ready = resolve));
+    await page.click("Open terminal");
+    await page.until(`document.querySelector(".xterm-helper-textarea")`);
+    await page.run(`document.querySelector(".remote button").focus()`);
+    ready();
+    const header = `document.querySelector(".shell-header").textContent`;
+    await page.until(`${header}.includes("Connected")`);
+    assert.equal(await page.run(`!!document.activeElement.closest(".remote")`), true);
+    fleet.terminalReady = undefined;
+    // Otherwise it is ready to type.
+    await page.click("Close");
+    await page.click("Open terminal");
+    await page.until(`document.activeElement.matches(".xterm-helper-textarea")`);
+    await page.click("Close");
+    await page.click("Hide terminal");
+    await page.click("Disconnect"); // In control, the page would ask before it closes.
+  });
+
+  test("keeps the screen when the terminal can no longer be loaded", async () => {
+    await page.send("Network.enable");
+    await page.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await page.send("Network.setBlockedURLs", { urls: ["*/assets/Terminal*.js"] });
+    await page.reload();
+    await signIn("Connect");
+    await page.click("Layout: Screen only");
+    await page.click("With terminal");
+    await page.until(`document.querySelector(".pane [role=alert]")`);
+    assert.equal(await page.run(`!!document.querySelector(".tools")`), true);
+    await page.click("Hide terminal");
+    await page.click("Disconnect");
+    await page.send("Network.setBlockedURLs", { urls: [] });
+    await page.send("Network.setCacheDisabled", { cacheDisabled: false });
+  });
+
+  test("shows a dialog above the on-screen keyboard", async () => {
+    await page.resize({ width: 390, height: 844, mobile: true });
+    await page.reload();
+    await page.click("Connect");
+    await page.until(`document.querySelector("dialog")`);
+    // Headless browsers have no such keyboard. On iOS it only changes this.
+    await page.run(`(() => {
+      Object.defineProperty(visualViewport, "height", { value: 420, configurable: true });
+      visualViewport.dispatchEvent(new Event("resize"));
+    })()`);
+    const edges = await page.run<[number, number]>(`(() => {
+      const r = document.querySelector("dialog").getBoundingClientRect(); return [r.top, r.bottom];
+    })()`);
+    assert.ok(edges[0] >= 0 && edges[1] <= 420, edges.join());
+    await page.reload();
+  });
+
+  test("keeps the buttons apart on a phone held sideways", async () => {
+    await page.touchScreen(true);
+    const insets = { top: 0, left: 59, right: 59, bottom: 21 };
+    await page.send("Emulation.setSafeAreaInsetsOverride", { insets });
+    await page.resize({ width: 874, height: 402, mobile: true });
+    await page.reload();
+    await signIn("Connect");
+    await page.click("Take control");
+    const gap = `document.querySelector(".side .zoom").getBoundingClientRect().top -
+      document.querySelector(".side .tools").getBoundingClientRect().bottom`;
+    for (const height of [402, 393, 390, 375, 360]) {
+      await page.resize({ width: 874, height, mobile: true });
+      const space = await page.run<number>(gap);
+      assert.ok(space >= 0, `${space} at ${height}`);
+    }
+    await page.resize({ width: 874, height: 402, mobile: true });
+    fleet.push({ type: "error", message: "Something went wrong" });
+    await page.until(`document.querySelector(".content > [role=alert]")`);
+    const space = await page.run<number>(gap);
+    assert.ok(space >= 0, `${space} with a message`);
+  });
+
+  test("deletes words and lines as the on-screen keyboard asks", async () => {
+    fleet.screen.keys.length = 0;
+    const type = (inputType: string) =>
+      page.run(`(() => {
+        const field = document.querySelector(".remote-keyboard");
+        field.value = "";
+        field.dispatchEvent(new InputEvent("input", { inputType: "${inputType}", bubbles: true }));
+      })()`);
+    const press = (key: string, modifier: string) => [`+${modifier}`, `+${key}`, `-${key}`, `-${modifier}`];
+    await type("deleteContentBackward");
+    await received(["+ff08", "-ff08"]);
+    await type("deleteContentForward");
+    await received(["+ffff", "-ffff"]);
+    await type("deleteWordBackward");
+    await received(press("ff08", "ff7e"));
+    await type("deleteSoftLineBackward");
+    await received(press("ff08", CMD));
+  });
+
+  test("a click cancels the rest of a double-click", async () => {
+    fleet.screen.buttons.length = 0;
+    await page.run(`(() => {
+      const named = (name) => [...document.querySelectorAll(".clicks button")].find((b) => b.textContent === name);
+      named("Double-click").click();
+      named("Right-click").click();
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 200)); // Longer than a double-click takes.
+    assert.deepEqual(
+      fleet.screen.buttons.splice(0).map((change) => change.split("@")[0]),
+      ["1", "0", "4", "0"],
+    );
   });
 });

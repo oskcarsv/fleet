@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MacId } from "../../lib/devices";
 import { SessionPicker } from "./SessionPicker";
+import type { Connection } from "../../hooks/useTerminal";
 import { Shell } from "./Shell";
 
 interface Props {
@@ -13,8 +14,8 @@ interface Props {
 
 export default function Terminal({ device, dark, folder, clearFolder }: Props) {
   // An empty name is a plain shell. A new object connects again.
-  const [connection, setConnection] = useState(folder ? { session: "" } : undefined);
-  const start = (session: string) => setConnection({ session });
+  const [connection, setConnection] = useState<Connection | undefined>(folder ? { session: "" } : undefined);
+  const start = (session: string, create = false) => setConnection({ session, create });
   if (!connection) return <SessionPicker device={device} start={start} />;
   return (
     <Shell
@@ -22,7 +23,7 @@ export default function Terminal({ device, dark, folder, clearFolder }: Props) {
       dark={dark}
       folder={folder}
       connection={connection}
-      reconnect={() => start(connection.session)}
+      reconnect={(create) => start(connection.session, create)}
       leave={() => (folder ? clearFolder?.() : setConnection(undefined))}
     />
   );

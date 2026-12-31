@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { after, describe, mock, test } from "node:test";
 import type { FleetDevice } from "../shared/types.ts";
 
 const base = await mkdtemp(join(tmpdir(), "fleet-local-"));
@@ -61,6 +61,21 @@ describe("local settings", () => {
     assert.deepEqual(await readdir(join(base, "settings")), ["config.json"]);
     await writeFile(process.env.FLEET_CONFIG!, "{}");
     assert.equal(await readFile(process.env.FLEET_CONFIG!, "utf8"), "{}");
+  });
+
+  test("goes on when the settings can be neither saved nor cleaned up", async () => {
+    const folder = join(base, "settings");
+    await rename(folder, folder + "-kept");
+    await writeFile(folder, "a file where the folder should be");
+    const log = mock.method(console, "error", () => {});
+    try {
+      updateSettings((settings) => void (settings.clipboardSync = true));
+      assert.equal(log.mock.callCount(), 1);
+    } finally {
+      log.mock.restore();
+      await rm(folder);
+      await rename(folder + "-kept", folder);
+    }
   });
 
   test("never forgets a hardware address to make room for a learned one", () => {
@@ -222,6 +237,74 @@ describe("clipboard sync", () => {
     answer({ change: "1", concealed: false });
     assert.equal(await on, false);
     assert.equal(shared.state.macSyncEnabled, false);
+  });
+
+  /** A pasteboard that works, and what the history holds. */
+  function working() {
+    const board = { text: "", change: 0 };
+    const copy = (text: string) => void Object.assign(board, { text, change: board.change + 1 });
+    let reading = async () => {};
+    const shared = new SharedClipboard(
+      {
+        read: async () => {
+          const { text } = board;
+          await reading();
+          return text;
+        },
+        write: async (text) => copy(text),
+        inspect: async () => ({ change: String(board.change), concealed: false }),
+      },
+      () => {},
+    );
+    return {
+      shared,
+      copy,
+      whileReading: (task: () => Promise<void>) => (reading = task),
+      texts: () => shared.state.items.map((item) => item.text),
+    };
+  }
+
+  test("shows a text that is copied again after the history was cleared", async () => {
+    const { shared, copy, texts } = working();
+    await shared.setSync(true);
+    copy("same");
+    await shared.poll("Mac mini");
+    shared.clear();
+    await shared.poll("Mac mini");
+    assert.deepEqual(texts(), []);
+    copy("same");
+    await shared.poll("Mac mini");
+    assert.deepEqual(texts(), ["same"]);
+    // What Fleet writes itself does not come back.
+    await shared.set("mine", "iPhone");
+    shared.clear();
+    await shared.poll("Mac mini");
+    assert.deepEqual(texts(), []);
+  });
+
+  test("keeps private what was copied while sync was off, also when a reading is under way", async () => {
+    const { shared, copy, whileReading, texts } = working();
+    await shared.setSync(true);
+    copy("copied while off");
+    whileReading(async () => {
+      whileReading(async () => {});
+      await shared.setSync(false);
+      await shared.setSync(true);
+    });
+    await shared.poll("Mac mini");
+    await shared.poll("Mac mini");
+    assert.deepEqual(texts(), []);
+  });
+
+  test("limits the size of the whole history, but keeps the newest text", async () => {
+    const { shared, texts } = working();
+    for (const letter of "abcdef") await shared.set(letter.repeat(700_000), "iPhone");
+    assert.deepEqual(
+      texts().map((text) => text[0]),
+      ["f", "e"],
+    );
+    await shared.set("\u0001".repeat(1_000_000), "iPhone"); // Six times as long once it is sent.
+    assert.equal(texts().length, 1);
   });
 });
 

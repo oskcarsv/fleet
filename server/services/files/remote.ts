@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import type { FileEntry, FleetDevice } from "../../../shared/types.ts";
 import { config } from "../../lib/config.ts";
 import { HttpError } from "../../lib/errors.ts";
+import { hasPipes } from "../../lib/exec.ts";
 import { runOn, sshError, sshShellArgs } from "../../lib/ssh.ts";
 import { contentHeaders } from "./content.ts";
 import { bodyOf, collectText, exactly } from "./limits.ts";
@@ -41,6 +42,7 @@ export function remoteFiles(device: FleetDevice): FileStore {
         stdio: ["ignore", "pipe", "ignore"],
       });
       child.on("error", () => res.destroy());
+      if (!hasPipes(child)) throw new HttpError("The Mac is too busy. Try again.", "busy", 503);
       res.on("close", () => child.kill());
       // A browser that pauses the download is not a reason to end it.
       res.setTimeout(IDLE_MS, () => void (res.writableNeedDrain || child.kill()));
@@ -84,15 +86,16 @@ async function saveUpload(device: FleetDevice, req: IncomingMessage, upload: Upl
   }
   const script = saveScript(config.remoteFilesRoot, { ...upload, size, id: randomUUID() });
   const child = spawn("ssh", sshShellArgs(device, script));
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  if (!hasPipes(child)) await exited; // Throws.
   const stop = () => child.kill();
   const stdout = collectText(child.stdout, stop);
   const stderr = collectText(child.stderr, stop);
   req.once("close", () => {
     if (!req.complete) stop(); // The browser went away.
-  });
-  const exited = new Promise<number | null>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", resolve);
   });
   // Once everything is sent, only putting the file in place remains.
   let deadline: NodeJS.Timeout | undefined;

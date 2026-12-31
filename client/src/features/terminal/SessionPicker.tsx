@@ -11,8 +11,8 @@ import { newSessionName, sessionName, validSession } from "../../lib/sessions";
 
 interface Props {
   device: MacId;
-  /** An empty name opens a regular terminal. */
-  start: (session: string) => void;
+  /** An empty name opens a regular terminal. create: the session must not exist yet. */
+  start: (session: string, create?: boolean) => void;
 }
 
 export function SessionPicker({ device, start }: Props) {
@@ -80,7 +80,7 @@ function NewSession({ taken, start }: { taken?: string[]; start: Props["start"] 
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (!problem) start(name || newSessionName(taken));
+        if (!problem) start(name || newSessionName(taken), true);
       }}
     >
       <div className="row">

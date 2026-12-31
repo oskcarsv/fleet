@@ -1,7 +1,7 @@
-import { Suspense, lazy } from "react";
+import { lazy } from "react";
 import { X } from "lucide-react";
 import { Feedback } from "./components/Feedback";
-import { Loading } from "./components/Loading";
+import { LoadBoundary } from "./components/LoadBoundary";
 import { DeviceMenu } from "./components/DeviceMenu";
 import { Navigation } from "./components/Navigation";
 import { OnlyOn } from "./components/OnlyOn";
@@ -58,7 +58,7 @@ export function App() {
               </button>
             </header>
           )}
-          <Suspense fallback={<Loading />}>
+          <LoadBoundary key={page}>
             {page === "Fleet" && <Overview {...fleet} selected={device} />}
             {page === "Agents" && <Agents {...fleet} selected={device} choose={openDevice} />}
             {page === "Files" && (
@@ -79,7 +79,7 @@ export function App() {
               />
             )}
             {session && !mac && onlyMacs}
-          </Suspense>
+          </LoadBoundary>
         </div>
       </main>
     </>

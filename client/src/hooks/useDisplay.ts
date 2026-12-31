@@ -144,6 +144,7 @@ export function useDisplay(
     resolution.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
     adjust.current("Fit");
     return () => {
+      adjust.current = () => {}; // It holds on to the canvas.
       observer.disconnect();
       resolution.disconnect();
       frame.removeEventListener("wheel", wheel, true);

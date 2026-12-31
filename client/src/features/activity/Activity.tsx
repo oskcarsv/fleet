@@ -62,8 +62,8 @@ export function Activity({ devices, stats, errors, traffic }: Data) {
           <Load device={device} telemetry={stats[device.id]} error={errors[device.id]} />
           <Facts
             device={device}
-            uptime={device.online ? stats[device.id]?.uptimeSeconds : undefined}
-            flow={flowOf(device, traffic)}
+            uptime={device.online && !errors[device.id] ? stats[device.id]?.uptimeSeconds : undefined}
+            flow={device.online ? flowOf(device, traffic) : undefined}
           />
         </article>
       ))}

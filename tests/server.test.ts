@@ -268,6 +268,33 @@ describe("tmux sessions", () => {
     assert.deepEqual(await kill({ ...request, session: "work-2" }), [200, undefined]);
     assert.deepEqual(await names(), []);
   });
+
+  test("never attaches in place of a new session", { skip: tmux("-V").error && "No tmux" }, async (t) => {
+    t.after(() => tmux("kill-server"));
+    tmux("-f", "/dev/null", "new-session", "-d", "-s", "taken", "sleep 60");
+    /** Which session the terminal ends up in, or how it ends. */
+    const open = async (query: string) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/terminal?device=mac-mini&session=${query}`, {
+        headers: { Origin: origin },
+      });
+      const closed = once(ws, "close");
+      let result: unknown;
+      ws.on("message", (data, isBinary) => {
+        if (!isBinary) result = JSON.parse(String(data));
+      });
+      for (let i = 0; i < 100 && !result; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        result ||= tmux("list-clients", "-F", "#{session_name}").stdout.trim();
+      }
+      ws.close();
+      await closed;
+      return result;
+    };
+    assert.deepEqual(await open("taken&create=1"), { type: "exit", code: 1 });
+    assert.equal(await open("taken"), "taken");
+    tmux("kill-session", "-t", "taken");
+    assert.equal(await open("fresh&create=1"), "fresh");
+  });
 });
 
 describe("request guard", () => {

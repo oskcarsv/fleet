@@ -1,5 +1,6 @@
 import "@xterm/xterm/css/xterm.css";
-import { useTerminal } from "../../hooks/useTerminal";
+import { useRef } from "react";
+import { useTerminal, type Connection } from "../../hooks/useTerminal";
 import type { MacId } from "../../lib/devices";
 import { ask } from "../../lib/feedback";
 import { KeyBar } from "./KeyBar";
@@ -8,14 +9,17 @@ interface Props {
   device: MacId;
   dark: boolean;
   folder?: string;
-  connection: { session: string };
-  reconnect: () => void;
+  connection: Connection;
+  /** create: the session still has to be made. */
+  reconnect: (create: boolean) => void;
   leave: () => void;
 }
 
 export function Shell({ device, dark, folder, connection, reconnect, leave }: Props) {
   const terminal = useTerminal({ device, dark, folder, connection });
   const { status } = terminal;
+  const latest = useRef(connection);
+  latest.current = connection;
   async function paste() {
     let text;
     try {
@@ -23,7 +27,8 @@ export function Shell({ device, dark, folder, connection, reconnect, leave }: Pr
     } catch {
       text = await ask("Paste text here", "Paste", "");
     }
-    if (text) terminal.paste(text);
+    // The answer may come after a reconnection, and was not meant for that shell.
+    if (text && latest.current === connection) terminal.paste(text);
   }
   return (
     <>
@@ -41,7 +46,7 @@ export function Shell({ device, dark, folder, connection, reconnect, leave }: Pr
           {status}
         </small>
         {status && status !== "Connected" && status !== "Connecting" && (
-          <button onClick={reconnect}>Reconnect</button>
+          <button onClick={() => reconnect(!!connection.create && !terminal.begun)}>Reconnect</button>
         )}
         <button onClick={leave}>
           {connection.session && status === "Connected" ? "Leave running" : "Close"}

@@ -55,8 +55,12 @@ export function updateSettings(change: (settings: LocalSettings) => void): void 
     writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     renameSync(temporary, config.localFile);
   } catch (error) {
-    rmSync(temporary, { force: true });
     console.error(`Could not save local settings: ${(error as NodeJS.ErrnoException).code}`);
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // Whatever kept it from being written keeps it from being removed.
+    }
   }
 }
 

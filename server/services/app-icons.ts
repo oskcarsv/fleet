@@ -28,17 +28,17 @@ export class AppIcons {
   async get(id: string): Promise<AppIcon> {
     if (!APPS.has(id)) throw new HttpError("Unknown app", "unknown_app", 404);
     let entry = this.#cache.get(id);
-    if (!entry || entry.until < Date.now()) {
+    if (!entry || entry.until < performance.now()) {
       const icon = this.#load(id).catch((error: Error) => {
         console.error(`app icon: ${id} failed: ${error.message}`);
         return null;
       });
-      const created = { until: Date.now() + FOUND_MS, icon };
+      const created = { until: performance.now() + FOUND_MS, icon };
       entry = created;
       this.#cache.set(id, created);
       // It may be installed later.
       void icon.then((found) => {
-        if (!found) created.until = Date.now() + MISSING_MS;
+        if (!found) created.until = performance.now() + MISSING_MS;
       });
     }
     const icon = await entry.icon;

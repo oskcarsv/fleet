@@ -99,10 +99,10 @@ export class AppControl {
 
   /** Waits a little for the app to start or quit, and says whether it runs. */
   async #settle(path: string, expected: boolean): Promise<boolean> {
-    const end = Date.now() + this.#waitMs;
+    const end = performance.now() + this.#waitMs;
     while (true) {
       const running = (await this.#system.processes()).rows.some(isMain(path));
-      if (running === expected || Date.now() >= end) return running;
+      if (running === expected || performance.now() >= end) return running;
       await delay(300);
     }
   }

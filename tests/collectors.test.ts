@@ -99,6 +99,15 @@ describe("agents", () => {
     assert.match(redacted, /--model opus/);
   });
 
+  test("handles huge command lines at once, without showing half a password", () => {
+    const started = performance.now();
+    redactCommand("claude " + "a".repeat(500_000));
+    assert.ok(performance.now() - started < 1000);
+    // Everything before the address disappears, so that its cut end would be visible.
+    const secret = "x --token=" + "t".repeat(3960) + " https://me:pqr678";
+    assert.doesNotMatch(redactCommand(secret + "z".repeat(500) + "@host"), /pqr678/);
+  });
+
   test("parses ps durations", () => {
     assert.equal(parseDuration("01:05"), 65);
     assert.equal(parseDuration("2-03:04:05"), 183845);

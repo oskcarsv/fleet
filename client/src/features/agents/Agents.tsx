@@ -39,9 +39,7 @@ export function Agents({ agents, t3, devices, selected, choose }: Props) {
   }
   return (
     <>
-      {t3 && (t3.url || t3.threads.length > 0) && (
-        <Threads t3={t3} host={host} links={links} showProcess={showProcess} />
-      )}
+      {t3 && <Threads t3={t3} host={host} links={links} showProcess={showProcess} />}
       <Apps />
       <Processes
         agents={agents}

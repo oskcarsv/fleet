@@ -36,6 +36,19 @@ const row = (pid: number, command: string, more: Partial<ProcessRow> = {}): Proc
   ...more,
 });
 
+describe("limits", () => {
+  test("do not freeze when the clock is set back", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 2) });
+    const limit = new RateLimit(1, 20);
+    limit.take("phone");
+    assert.throws(() => limit.take("phone"), HttpError);
+    t.mock.timers.setTime(0);
+    const end = performance.now() + 30;
+    while (performance.now() < end);
+    limit.take("phone");
+  });
+});
+
 describe("opening and quitting apps", () => {
   const CURSOR = "com.todesktop.230313mzl4w4u92";
   const main = "/Applications/Cursor.app/Contents/MacOS/Cursor";

@@ -71,9 +71,14 @@ export function conversationId(command: string): string | undefined {
   )?.[1];
 }
 
+/** Longer command lines only take time: the browser gets 300 characters. */
+const MAX_COMMAND = 4000;
+
 /** Command lines can carry credentials, which must not reach the browser. */
 export function redactCommand(command: string): string {
-  return command
+  // The @ hides a password in an address that was cut before its own @.
+  const text = command.length > MAX_COMMAND ? command.slice(0, MAX_COMMAND) + "@" : command;
+  return text
     .replace(
       /((?:^|\s)-{1,2}[\w-]*(?:token|secret|password|passwd|api-?key|auth|credential)[\w-]*[= ])("[^"]*"|'[^']*'|\S+)/gi,
       "$1[redacted]",
@@ -84,6 +89,6 @@ export function redactCommand(command: string): string {
     )
     .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
     .replace(/\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]|tskey)[-_][\w-]{8,}/g, "[redacted]")
-    .replace(/(\w+:\/\/[^\s:/@]+:)[^\s@]+@/g, "$1[redacted]@")
+    .replace(/(\b\w+:\/\/[^\s:/@]+:)[^\s@]+@/g, "$1[redacted]@")
     .slice(0, 300);
 }

@@ -48,6 +48,12 @@ dialog {
   max-height: 84dvh;
   color: var(--ink);
 }
+/* Above the on-screen keyboard. */
+.typing dialog {
+  top: var(--top);
+  bottom: var(--bottom);
+  max-height: calc(var(--height) - 16px);
+}
 dialog::backdrop {
   background: #0005;
 }

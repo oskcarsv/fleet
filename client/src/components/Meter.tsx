@@ -16,7 +16,8 @@ export function Meter({ name, value, percent }: { name: string; value: string; p
   );
 }
 
-export const share = (used: number, total: number) => ({
-  value: size(used) + " / " + size(total),
-  percent: (100 * used) / total,
-});
+/** A total of zero means that the Mac did not tell. */
+export const share = (used: number, total: number) =>
+  total > 0
+    ? { value: size(used) + " / " + size(total), percent: (100 * used) / total }
+    : { value: "—", percent: 0 };

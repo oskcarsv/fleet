@@ -55,7 +55,7 @@
 ### Module 3: Browser Terminal (SSH/PTY over WebSocket)
 - Interactive `xterm.js` terminal connected via WebSocket to local PTY (Mac mini) or SSH (MacBook Air).
 - **Regular terminal:** one tap, and it ends when the user leaves.
-- **Sessions (`tmux`):** keep running on the Mac and open from any device. List, *Attach*, *Kill* (`POST /api/tmux/kill`, asks first) and *New session* with an optional name; without one it becomes `session-N`.
+- **Sessions (`tmux`):** keep running on the Mac and open from any device. List, *Attach*, *Kill* (`POST /api/tmux/kill`, asks first) and *New session* with an optional name; without one it becomes `session-N`. A new session never attaches to an existing one of the same name.
 - **Mobile Shortcut Bar:** `Esc`, `Tab`, `Ctrl`, `Ctrl+C`, `Ctrl+D`, arrows, and common `tmux` prefix shortcuts.
 
 ### Module 4: Files & Shared Clipboard

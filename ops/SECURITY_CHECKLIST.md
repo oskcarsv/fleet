@@ -39,7 +39,7 @@ Fleet has **no login screen or user authentication by design**. Trust is enforce
 - Two-way mirroring to the Mac mini's native `pbcopy`/`pbpaste` pasteboard is **off by default** and must be toggled on explicitly. It then applies to every device until it is switched off. The choice, never the content, is remembered in the local settings file.
 - While it is on, anything copied on the Mac is shared. Items that password managers mark as concealed are skipped, but do not rely on every app marking them.
 - Remote Screen can also send to or get from the clipboard of the Mac on screen, once per tap. Private items are refused unless you allow it for that transfer. Text sent as private is marked concealed on the Mac.
-- Clipboard content stays in memory. It is never written to disk or to a log.
+- Clipboard content stays in memory. It is never written to disk or to a log. The history holds up to 25 texts and about 2 MB; older ones drop out.
 
 ### 6. Confirmed Power Actions
 - `POST /api/power` (`lock`, `sleep`, `restart`, `wake`) requires an explicit confirmation payload (`"confirm": true`) after a UI confirmation dialog.

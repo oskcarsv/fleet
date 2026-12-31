@@ -22,8 +22,9 @@ self.addEventListener("install", (event) =>
 self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
-      for (const key of await caches.keys())
-        if (key.startsWith("fleet-") && key !== cacheName) await caches.delete(key);
+      // Pages of the previous version may still need files that they load on first use.
+      const old = (await caches.keys()).filter((key) => key.startsWith("fleet-") && key !== cacheName);
+      for (const key of old.slice(0, -1)) await caches.delete(key);
       await self.clients.claim();
     })(),
   ),
@@ -43,7 +44,10 @@ self.addEventListener("fetch", (event) => {
         } catch {}
         return (await cache.match("/")) || Response.error();
       }
-      return (await cache.match(req)) || fetch(req);
+      // The names of assets change with their content, so any version of the cache will do.
+      const kept =
+        (await cache.match(req)) || (url.pathname.startsWith("/assets/") && (await caches.match(req)));
+      return kept || fetch(req);
     })(),
   );
 });

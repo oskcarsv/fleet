@@ -25,6 +25,7 @@ export class FakeMac {
     this.#socket = socket;
     this.#data = Buffer.alloc(0);
     this.#waiting = undefined;
+    this.#mask = 0;
     socket.on("message", (data: Buffer) => {
       this.#data = Buffer.concat([this.#data, data]);
       this.#deliver();

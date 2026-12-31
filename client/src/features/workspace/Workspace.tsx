@@ -1,6 +1,6 @@
-import { Suspense, lazy, useState } from "react";
+import { lazy, useState } from "react";
 import { X } from "lucide-react";
-import { Loading } from "../../components/Loading";
+import { LoadBoundary } from "../../components/LoadBoundary";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { MacId } from "../../lib/devices";
 import { pickLayout, type Layout } from "../../lib/layouts";
@@ -39,9 +39,9 @@ export default function Workspace({ device, dark, syncing }: Props) {
           >
             <X />
           </button>
-          <Suspense fallback={<Loading />}>
+          <LoadBoundary>
             <Terminal device={device} dark={dark} />
-          </Suspense>
+          </LoadBoundary>
         </section>
       )}
     </div>

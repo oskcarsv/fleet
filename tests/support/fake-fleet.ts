@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { FleetDevice, ServerEvent, TmuxSession } from "../../shared/types.ts";
+import type { FleetDevice, ServerEvent, TerminalClientMessage, TmuxSession } from "../../shared/types.ts";
 import { FakeMac } from "./fake-mac.ts";
 
 const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -75,11 +75,28 @@ export async function serveFakeFleet(
       res.writeHead(404).end();
     }
   });
-  const sockets = new WebSocketServer({ server });
+  const viewers = new Set<WebSocket>();
+  /** What was typed into terminals, one text for each message. */
+  const typed: string[] = [];
+  const sockets = new WebSocketServer({
+    server,
+    verifyClient: ({ req }, accept) => {
+      const wait = req.url!.startsWith("/ws/terminal") ? fleet.terminalReady : undefined;
+      void Promise.resolve(wait).then(() => accept(true));
+    },
+  });
   sockets.on("connection", (socket: WebSocket, req) => {
     requests.push(req.url!);
     if (req.url!.startsWith("/ws/vnc")) screen.accept(socket);
+    if (req.url!.startsWith("/ws/terminal")) {
+      fleet.terminal = socket;
+      socket.on("message", (data) => {
+        const message = JSON.parse(String(data)) as TerminalClientMessage;
+        if (message.type === "input") typed.push(message.data);
+      });
+    }
     if (req.url!.startsWith("/ws/events")) {
+      viewers.add(socket);
       const devices = [
         device("mac-mini", "Mac mini", { ...mac, isHost: true }),
         device("macbook-air", "MacBook Air", mac),
@@ -92,14 +109,24 @@ export async function serveFakeFleet(
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return {
+  const fleet = {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
     screen,
     requests,
+    typed,
+    /** The newest terminal. */
+    terminal: undefined as WebSocket | undefined,
+    /** Holds back new terminals while it waits. */
+    terminalReady: undefined as Promise<void> | undefined,
+    /** Sends an event to the open pages. */
+    push(event: ServerEvent) {
+      for (const socket of viewers) if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(event));
+    },
     async close() {
       for (const socket of sockets.clients) socket.terminate();
       server.close();
       server.closeAllConnections();
     },
   };
+  return fleet;
 }

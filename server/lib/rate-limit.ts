@@ -12,7 +12,7 @@ export class RateLimit {
   }
 
   /** Counts one action, or throws when there were too many. */
-  take(client: string, now = Date.now()): void {
+  take(client: string, now = performance.now()): void {
     for (const [key, times] of this.#taken) {
       const recent = times.filter((time) => now - time < this.#windowMs);
       if (recent.length) this.#taken.set(key, recent);

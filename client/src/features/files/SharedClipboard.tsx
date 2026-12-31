@@ -3,6 +3,11 @@ import type { ClipboardItem } from "../../../../shared/types";
 import { CopyButton } from "../../components/CopyButton";
 import { Loading } from "../../components/Loading";
 import type { Fleet } from "../../hooks/useFleet";
+import { toast } from "../../lib/feedback";
+import { byteSize } from "../../lib/text";
+
+/** The same rule as on the server. */
+const MAX_BYTES = 1024 * 1024;
 
 interface Props extends Pick<Fleet, "clipboard" | "send"> {
   live: boolean;
@@ -26,7 +31,8 @@ export function SharedClipboard({ clipboard, send, live }: Props) {
             className="secondary"
             disabled={!text}
             onClick={() => {
-              if (send({ type: "clipboard:set", text })) setText("");
+              if (byteSize(text) > MAX_BYTES) toast("Clipboard text is over 1 MB");
+              else if (send({ type: "clipboard:set", text })) setText("");
             }}
           >
             Send

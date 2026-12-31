@@ -3,6 +3,7 @@ import RFB from "@novnc/novnc";
 import type { MacId } from "../lib/devices";
 import { message, ws } from "../lib/api";
 import { keepCursorVisible } from "../lib/cursor";
+import { releaseLostButtons } from "../lib/held-buttons";
 import { syncHeldKeys } from "../lib/held-keys";
 
 type Credentials = Record<string, string>;
@@ -36,8 +37,7 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
   const client = useRef<RFB | null>(null),
     /** Only while signing in. Every connection asks again, on purpose. */
     entered = useRef<Credentials>(undefined),
-    deadline = useRef<number>(undefined),
-    pointer = useRef({ clientX: 0, clientY: 0 });
+    deadline = useRef<number>(undefined);
   const [attempt, setAttempt] = useState(0),
     /** Apart from the status, which can hold words of the other side. */
     [connected, setConnected] = useState(false),
@@ -75,11 +75,7 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
       return;
     }
     client.current = r;
-    const follow = (e: MouseEvent) => (pointer.current = { clientX: e.clientX, clientY: e.clientY });
-    for (const type of ["mousedown", "mousemove"] as const) {
-      node.addEventListener(type, follow, true);
-      cleanup.push(() => node.removeEventListener(type, follow, true));
-    }
+    cleanup.push(releaseLostButtons(node));
     r.scaleViewport = true;
     r.viewOnly = view;
     // Let touch gestures leave the live keyboard focused.
@@ -131,9 +127,8 @@ export function useRemoteSession({ device, host, touch, view }: Options) {
     if (!r) return;
     if (view && !r.viewOnly) {
       // noVNC drops releases once it only watches, so let go of held keys
-      // and buttons first. It listens for both on the window.
+      // and buttons first, as when the window loses the focus.
       window.dispatchEvent(new Event("blur"));
-      window.dispatchEvent(new MouseEvent("mouseup", pointer.current));
     }
     r.viewOnly = view;
     r.focusOnClick = focusOnClick();

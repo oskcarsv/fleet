@@ -41,14 +41,16 @@ export function Threads({ t3, host, links, showProcess }: Props) {
   );
   return (
     <>
-      <header>
-        <h2>T3 Code threads</h2>
-        {t3.url && (
-          <a className="button" target="_blank" rel="noopener noreferrer" href={t3.url}>
-            Open T3 Code ↗
-          </a>
-        )}
-      </header>
+      {(t3.url || t3.threads.length > 0) && (
+        <header>
+          <h2>T3 Code threads</h2>
+          {t3.url && (
+            <a className="button" target="_blank" rel="noopener noreferrer" href={t3.url}>
+              Open T3 Code ↗
+            </a>
+          )}
+        </header>
+      )}
       {running.length > 0 && (
         <section className="panel compact-list running">
           <h3>
@@ -70,7 +72,13 @@ export function Threads({ t3, host, links, showProcess }: Props) {
           )}
         </section>
       )}
-      {writing && <MessageDialog thread={writing} close={() => setWriting(undefined)} />}
+      {writing && (
+        <MessageDialog
+          // A failed reading lists no threads. That must not lose what was typed.
+          thread={t3.threads.find((thread) => thread.id === writing.id) ?? writing}
+          close={() => setWriting(undefined)}
+        />
+      )}
     </>
   );
 }

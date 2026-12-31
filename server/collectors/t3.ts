@@ -9,6 +9,8 @@ import { serveRoutes, type ServeRoute } from "../tailscale/serve.ts";
 const DEFAULT_PORT = 3773;
 const LIMIT = 20;
 
+const LIVE_RUNS = ["queued", "preparing", "starting", "running", "waiting"];
+
 /**
  * The newest run decides the status. Threads that other threads started are
  * left out, as in T3 Code's own list. T3 Code owns this schema and may change
@@ -29,7 +31,7 @@ const THREADS = `
   LEFT JOIN projection_projects p ON p.project_id = t.project_id
   WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
     AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-  ORDER BY t.updated_at DESC LIMIT 200`;
+  ORDER BY run IN (${LIVE_RUNS.map((run) => `'${run}'`)}) DESC, t.updated_at DESC LIMIT 200`;
 
 /** The conversation that each thread continues, by thread. */
 const CONVERSATIONS = `
@@ -55,7 +57,7 @@ interface Row {
 }
 
 export function threadStatus(run: string | null, asks: boolean): T3ThreadStatus {
-  if (["queued", "preparing", "starting", "running", "waiting"].includes(run ?? "")) {
+  if (LIVE_RUNS.includes(run ?? "")) {
     return asks || run === "waiting" ? "waiting" : "running";
   }
   return run === "failed" ? "failed" : "idle";

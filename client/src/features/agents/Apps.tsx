@@ -15,6 +15,8 @@ export function Apps() {
     [warned, setWarned] = useState(false);
   if (!apps?.length) return null;
   const quits = chosen?.running;
+  // The question stays the one that was asked: a button must not change under the finger.
+  const outdated = chosen && apps.find((app) => app.bundleId === chosen.bundleId)?.running !== quits;
   const runsThreads = quits && chosen.provider === "t3";
 
   async function act(app: HostApp) {
@@ -69,7 +71,7 @@ export function Apps() {
         <ConfirmDialog
           title={(quits ? "Quit " : "Open ") + chosen.name + "?"}
           action={quits ? "Quit app" : "Open app"}
-          disabled={runsThreads && !warned}
+          disabled={outdated || (runsThreads && !warned)}
           close={() => setChosen(undefined)}
           confirm={() => void act(chosen)}
         >
@@ -79,6 +81,11 @@ export function Apps() {
               : "The app opens on the host’s screen."}
             {quits && chosen.name === "Terminal" && " What runs in its windows ends, except tmux sessions."}
           </p>
+          {outdated && (
+            <p className="warn" role="status">
+              {quits ? "It is no longer open." : "It is already open."}
+            </p>
+          )}
           {runsThreads && <ThreadsWarning accepted={warned} accept={setWarned} />}
         </ConfirmDialog>
       )}

@@ -7,7 +7,10 @@ import type { Network } from "../tailscale/network.ts";
 import type { Pasteboard } from "./pasteboard.ts";
 import { SharedClipboard } from "./shared-clipboard.ts";
 
-const HIGH_WATER = 4 * 1024 * 1024;
+/** Above the largest single message, a clipboard item of 1 MB in which every character is escaped. */
+const HIGH_WATER = 8 * 1024 * 1024;
+/** Older telemetry is not worth showing while the first new reading is on its way. */
+const RECENT_MS = 60_000;
 
 /** Runs a task whose failure must not stop anything else. */
 function inBackground(what: string, task: Promise<unknown>): void {
@@ -21,7 +24,7 @@ export class EventHub {
   readonly #live: LiveData;
   readonly #clients = new Set<WebSocket>();
   /** The last result per Mac, for clients that connect between two readings. */
-  readonly #telemetry = new Map<DeviceId, ServerEvent>();
+  readonly #telemetry = new Map<DeviceId, { at: number; event: ServerEvent }>();
   readonly #timers: NodeJS.Timeout[] = [];
 
   constructor(network: Network, live: LiveData, pasteboard: Pasteboard) {
@@ -66,7 +69,9 @@ export class EventHub {
     this.#send(ws, { type: "devices", devices: this.#network.devices });
     this.#send(ws, { type: "agents", agents: this.#live.agents.sessions });
     this.#send(ws, { type: "clipboard", clipboard: this.clipboard.state });
-    for (const event of this.#telemetry.values()) this.#send(ws, event);
+    for (const { at, event } of this.#telemetry.values()) {
+      if (Math.abs(Date.now() - at) < RECENT_MS) this.#send(ws, event);
+    }
     inBackground("traffic", this.#pushTraffic());
     inBackground("T3 Code scan", this.#pushT3());
     if (first) {
@@ -164,7 +169,10 @@ export class EventHub {
             message: publicMessage(error),
           };
         }
-        this.#telemetry.set(device.id, event);
+        // It may have gone offline during the reading.
+        const { online } = this.#network.devices.find(({ id }) => id === device.id) ?? {};
+        if (event.type === "telemetry" && !online) return;
+        this.#telemetry.set(device.id, { at: Date.now(), event });
         this.#broadcast(event);
       }),
     );

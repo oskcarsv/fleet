@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { WebSocket } from "ws";
 import type { FleetDevice, TerminalClientMessage, TerminalServerMessage } from "../../shared/types.ts";
 import { HttpError } from "../lib/errors.ts";
-import { shellQuote } from "../lib/exec.ts";
+import { hasPipes, shellQuote } from "../lib/exec.ts";
 import { REMOTE_PATH, sshArgs } from "../lib/ssh.ts";
 
 const BRIDGE = fileURLToPath(new URL("../pty_bridge.py", import.meta.url));
@@ -18,8 +18,10 @@ const MAX_PENDING_INPUT = 8 * 1024 * 1024;
 const HANG_UP_MS = 5000;
 
 export interface TerminalOptions {
-  /** tmux session to attach to or create. */
+  /** tmux session to attach to. */
   session: string | null;
+  /** The session has to be a new one. Attaching to somebody's work by accident would be worse than an error. */
+  create: boolean;
   /** Start folder, already checked by the path jail. */
   folder: string | null;
   cols: number;
@@ -40,9 +42,12 @@ export function clampSize(raw: unknown, fallback: number): number {
   return value >= 1 ? Math.min(value, 1000) : fallback;
 }
 
-function terminalCommand(device: FleetDevice, session: string | null): string[] {
+function terminalCommand(
+  device: FleetDevice,
+  { session, create }: Pick<TerminalOptions, "session" | "create">,
+): string[] {
   // -A attaches when the session exists and creates it otherwise.
-  const tmux = session && ["tmux", "new-session", "-A", "-s", session];
+  const tmux = session && ["tmux", "new-session", ...(create ? [] : ["-A"]), "-s", session];
   if (device.isHost) return tmux || [process.env.SHELL || "/bin/zsh", "-l"];
   const remote = tmux ? [REMOTE_PATH + tmux.map(shellQuote).join(" ")] : [];
   return ["ssh", ...sshArgs(device, true), ...remote];
@@ -79,15 +84,20 @@ export function openTerminal(ws: WebSocket, device: FleetDevice, options: Termin
   const cwd = options.folder ?? homedir();
   const child = spawn(
     "/usr/bin/python3",
-    ["-I", BRIDGE, String(options.cols), String(options.rows), ...terminalCommand(device, options.session)],
+    ["-I", BRIDGE, String(options.cols), String(options.rows), ...terminalCommand(device, options)],
     { cwd, env: { ...env, PWD: cwd }, stdio: ["pipe", "pipe", "pipe", "pipe"] },
   );
-  const stdin = child.stdin!;
-  const stdout = child.stdout!;
-  const resize = sizeWriter(child.stdio[3] as Writable);
   const send = (message: TerminalServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
   };
+  child.on("error", (error) => {
+    send({ type: "error", message: `Could not start the terminal: ${error.message}` });
+    ws.close();
+  });
+  if (!hasPipes(child)) return; // The error follows.
+  const stdin = child.stdin!;
+  const stdout = child.stdout!;
+  const resize = sizeWriter(child.stdio[3] as Writable);
   let hangUp: NodeJS.Timeout | undefined;
 
   stdin.on("error", () => {});
@@ -97,10 +107,6 @@ export function openTerminal(ws: WebSocket, device: FleetDevice, options: Termin
       if (stdout.isPaused() && ws.bufferedAmount < HIGH_WATER / 2) stdout.resume();
     });
     if (ws.bufferedAmount > HIGH_WATER) stdout.pause();
-  });
-  child.on("error", (error) => {
-    send({ type: "error", message: `Could not start the terminal: ${error.message}` });
-    ws.close();
   });
   child.on("close", (code) => {
     clearTimeout(hangUp);

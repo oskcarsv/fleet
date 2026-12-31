@@ -4,12 +4,14 @@ import { HttpError } from "../lib/errors.ts";
 import { checkClipboardText, takeClipboard, type Pasteboard } from "./pasteboard.ts";
 
 const MAX_ITEMS = 25;
+/** For all items together, as they are sent. Every client gets the whole list with each change. */
+const MAX_BYTES = 2 * 1024 * 1024;
 
 export class SharedClipboard {
   #items: ClipboardItem[] = [];
   #syncEnabled = false;
-  /** Text that Fleet wrote or shared last, so that it does not come back. */
-  #lastSeen = "";
+  /** Text that Fleet wrote to the pasteboard and has not met there yet, so that it does not come back. */
+  #written = "";
   #lastChange = "";
   #polling = false;
   #syncRequest = 0;
@@ -29,7 +31,7 @@ export class SharedClipboard {
     const text = checkClipboardText(raw);
     this.#add(text, sourceDevice);
     if (this.#syncEnabled) {
-      this.#lastSeen = text;
+      this.#written = text;
       await this.#pasteboard.write(text);
     }
   }
@@ -47,6 +49,7 @@ export class SharedClipboard {
       const { change } = await this.#pasteboard.inspect();
       if (request !== this.#syncRequest) return false;
       this.#lastChange = change;
+      this.#written = "";
     }
     this.#syncEnabled = enabled;
     this.#onChange(this.state);
@@ -57,20 +60,22 @@ export class SharedClipboard {
     if (!this.#syncEnabled || this.#polling) return;
     this.#polling = true;
     try {
-      const seenBefore = this.#lastSeen;
+      const written = this.#written;
+      const request = this.#syncRequest;
       const { change } = await this.#pasteboard.inspect();
-      if (change === this.#lastChange) return;
+      if (request !== this.#syncRequest || change === this.#lastChange) return;
       // Private text is not even read. While the clipboard keeps changing, the
       // next poll tries again.
       const taken = await takeClipboard(this.#pasteboard, false).catch((error: unknown) => {
         if (!(error instanceof HttpError) || error.code === "clipboard_failed") throw error;
         return error.code === "clipboard_busy" ? null : { text: null };
       });
-      // Something newer arrived, or sync was switched off, while we were reading.
-      if (!taken || !this.#syncEnabled || this.#lastSeen !== seenBefore) return;
+      // Something newer arrived, or sync was switched, while we were reading. After
+      // switching it off and on again, this could be what was copied in between.
+      if (!taken || request !== this.#syncRequest || this.#written !== written) return;
       this.#lastChange = change;
-      if (!taken.text || taken.text === seenBefore) return;
-      this.#lastSeen = taken.text;
+      this.#written = "";
+      if (!taken.text || taken.text === written) return;
       this.#add(taken.text, sourceDevice);
     } finally {
       this.#polling = false;
@@ -79,7 +84,11 @@ export class SharedClipboard {
 
   #add(text: string, sourceDevice: string): void {
     const item = { id: randomUUID(), text, sourceDevice, updatedAt: new Date().toISOString() };
-    this.#items = [item, ...this.#items.filter((other) => other.text !== text)].slice(0, MAX_ITEMS);
+    let bytes = 0;
+    this.#items = [item, ...this.#items.filter((other) => other.text !== text)]
+      .slice(0, MAX_ITEMS)
+      // The newest one stays in any case.
+      .filter((kept) => (bytes += Buffer.byteLength(JSON.stringify(kept))) <= MAX_BYTES || kept === item);
     this.#onChange(this.state);
   }
 }

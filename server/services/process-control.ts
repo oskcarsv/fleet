@@ -54,7 +54,8 @@ export class ProcessControl {
     if (session.provider === "t3" && !stopThreads) {
       throw new HttpError("Stopping T3 Code can stop its threads", "threads_confirmation_required", 400);
     }
-    for (const [key, at] of this.#survivors) if (Date.now() - at > FORCE_MS) this.#survivors.delete(key);
+    for (const [key, at] of this.#survivors)
+      if (performance.now() - at > FORCE_MS) this.#survivors.delete(key);
     if (force && !this.#survivors.has(id)) {
       throw new HttpError("Ask the process to stop first", "stop_first", 409);
     }
@@ -74,13 +75,13 @@ export class ProcessControl {
       }
       throw error;
     }
-    const end = Date.now() + this.#waitMs;
+    const end = performance.now() + this.#waitMs;
     while (true) {
       if (!(await this.#check(id)).same) return { ok: true, running: false };
-      if (Date.now() >= end) break;
+      if (performance.now() >= end) break;
       await delay(300);
     }
-    this.#survivors.set(id, Date.now());
+    this.#survivors.set(id, performance.now());
     return { ok: true, running: true };
   }
 

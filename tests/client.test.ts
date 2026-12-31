@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { describeProcess, linkProcesses, providerNames } from "../client/src/lib/agents.ts";
 import { hasVisibleShape } from "../client/src/lib/cursor.ts";
 import { deviceKind, pickDevice } from "../client/src/lib/devices.ts";
@@ -8,6 +10,7 @@ import { staleKeys } from "../client/src/lib/held-keys.ts";
 import { createKeyboardCapture } from "../client/src/lib/keyboard-capture.ts";
 import { parseHash } from "../client/src/lib/route.ts";
 import { newSessionName, sessionName, validSession } from "../client/src/lib/sessions.ts";
+import { byteSize, parts } from "../client/src/lib/text.ts";
 
 describe("remote pointer", () => {
   test("counts as visible only with enough solid pixels", () => {
@@ -176,6 +179,76 @@ describe("terminal sessions", () => {
     assert.equal(sessionName("  my long job "), "my-long-job");
     assert.ok(validSession("my-long-job"));
     for (const name of ["", "a;b", "a.b", "ñ", "x".repeat(65)]) assert.ok(!validSession(name), name);
+  });
+});
+
+describe("text", () => {
+  test("is cut without breaking a character", () => {
+    const text = "ab😀cd😀";
+    for (const size of [1, 2, 3, 4, 100]) {
+      const cut = [...parts(text, size)];
+      assert.equal(cut.join(""), text);
+      assert.ok(cut.every((part) => part.isWellFormed() && part.length <= size + 1));
+    }
+    assert.deepEqual([...parts("", 3)], []);
+    assert.equal(byteSize("ñ😀"), 6);
+  });
+});
+
+describe("offline shell", () => {
+  test("keeps the files of the previous version for pages that are still open", async () => {
+    const stores = new Map<string, Map<string, string>>();
+    const storage = (name: string) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const files = stores.get(name)!;
+      return {
+        addAll: async (list: { url: string }[]) => list.forEach(({ url }) => files.set(url, name)),
+        match: async ({ url }: { url: string }) => files.get(url),
+      };
+    };
+    const caches = {
+      open: async (name: string) => storage(name),
+      keys: async () => [...stores.keys()],
+      delete: async (name: string) => stores.delete(name),
+      match: async ({ url }: { url: string }) => [...stores.values()].map((s) => s.get(url)).find(Boolean),
+    };
+    const source = readFileSync(new URL("../client/sw.js", import.meta.url), "utf8");
+    async function install(version: number) {
+      const listeners: Record<string, (event: object) => void> = {};
+      const self = {
+        addEventListener: (type: string, listener: (event: object) => void) => (listeners[type] = listener),
+        skipWaiting: async () => {},
+        clients: { claim: async () => {} },
+      };
+      runInNewContext(source, {
+        ...{ self, caches, URL, cacheName: `fleet-${version}`, list: [`https://fleet/assets/${version}.js`] },
+        ...{ location: { origin: "https://fleet" }, fetch: async () => "network" },
+        Request: class {
+          url: string;
+          constructor(url: string) {
+            this.url = url;
+          }
+        },
+      });
+      for (const type of ["install", "activate"])
+        await new Promise((resolve, reject) =>
+          listeners[type]!({ waitUntil: (task: Promise<void>) => task.then(resolve, reject) }),
+        );
+      return (path: string) =>
+        new Promise((resolve) =>
+          listeners.fetch!({
+            request: { method: "GET", url: "https://fleet" + path },
+            respondWith: resolve,
+          }),
+        );
+    }
+    await install(1);
+    let get = await install(2);
+    assert.equal(await get("/assets/1.js"), "fleet-1");
+    assert.equal(await get("/assets/2.js"), "fleet-2");
+    get = await install(3);
+    assert.deepEqual([...stores.keys()], ["fleet-2", "fleet-3"]);
+    assert.equal(await get("/assets/1.js"), "network");
   });
 });
 

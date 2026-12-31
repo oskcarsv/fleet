@@ -32,9 +32,12 @@ export function ClickBar({ host, spot }: Props) {
   function press(button: number, times = 1) {
     const canvas = host.current?.querySelector("canvas");
     if (!canvas) return;
-    click(canvas, spot.current, button);
+    // Both clicks go to the same place, and none follows a newer one.
+    const at = spot.current;
+    clearTimeout(second.current);
+    click(canvas, at, button);
     if (times > 1)
-      second.current = setTimeout(() => canvas.isConnected && click(canvas, spot.current, button), DOUBLE_MS);
+      second.current = setTimeout(() => canvas.isConnected && click(canvas, at, button), DOUBLE_MS);
   }
   function grab(e: PointerEvent) {
     e.currentTarget.setPointerCapture(e.pointerId);

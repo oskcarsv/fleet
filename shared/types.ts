@@ -221,7 +221,8 @@ export interface MacClipboard {
  *
  * WebSockets (same origin):
  * /ws/events    JSON text: ServerEvent down, ClientEvent up
- * /ws/terminal?device=ID&cols=N&rows=N[&session=TMUX][&folder=P]
+ * /ws/terminal?device=ID&cols=N&rows=N[&session=TMUX][&create=1][&folder=P]
+ *               create: the session must be new. Without it, an existing one is attached
  *               folder: absolute start folder inside the files root, host only
  *               JSON text TerminalClientMessage up; down: binary frames are
  *               raw PTY bytes, text frames are JSON TerminalServerMessage
